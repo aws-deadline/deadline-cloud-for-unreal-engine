@@ -95,8 +95,11 @@ jobs:
     needs: [ValidateRelease, Release]
     if: needs.ValidateRelease.outputs.tag != ''
     runs-on: ubuntu-latest
+    # CI_TOKEN is the release environment's secret. The release branch is protected: only that
+    # account may push to it, and the workflow's own GITHUB_TOKEN cannot be allowed to.
+    environment: release
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +112,7 @@ jobs:
       - name: Point the release branch at the published tag
         env:
           TAG: ${{ needs.ValidateRelease.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.CI_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" \
