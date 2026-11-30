@@ -91,6 +91,30 @@ jobs:
     with:
       tag: ${{ needs.ValidateRelease.outputs.tag }}
 
+  UpdateReleaseBranch:
+    needs: [ValidateRelease, Release]
+    if: needs.ValidateRelease.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.ValidateRelease.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The release branch tracks the latest published release. Tags are on mainline, so
+      # this is a fast-forward; it fails rather than overwriting a diverged release branch.
+      - name: Point the release branch at the published tag
+        env:
+          TAG: ${{ needs.ValidateRelease.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" \
+            "refs/tags/${TAG}^{commit}:refs/heads/release"
+
   PublishToPyPI:
     needs: [ValidateRelease, Release]
     if: needs.ValidateRelease.outputs.tag != ''
