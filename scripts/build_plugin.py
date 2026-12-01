@@ -593,19 +593,27 @@ def build_and_install(
 
     runuat_path = find_runuat(engine_root)
 
-    # Create a TemporaryDirectory to build into if no output_folder given
-    output_folder = output_folder or tempfile.TemporaryDirectory().name
+    # With no output_folder given, build into a temporary folder that is removed once the plugin
+    # is installed. RunUAT gets a path that doesn't exist yet, like a caller-given new folder.
+    # A build-only run keeps it, since the package is then its only output.
+    temp_root = None if output_folder else tempfile.mkdtemp()
+    if temp_root:
+        output_folder = os.path.join(temp_root, "package")
 
     # Either input_folder path to .uplugin is given, or we assume you're in the root of the repo
     plugin_input_folder = uplugin_path or get_input_uplugin_path()
 
-    if binaries:
-        build_plugin(runuat_path, plugin_input_folder, output_folder)
+    try:
+        if binaries:
+            build_plugin(runuat_path, plugin_input_folder, output_folder)
 
-    whl_path = build_whl()
+        whl_path = build_whl()
 
-    if install:
-        install_plugin(engine_root, output_folder, whl_path, binaries)
+        if install:
+            install_plugin(engine_root, output_folder, whl_path, binaries)
+    finally:
+        if temp_root and install:
+            shutil.rmtree(temp_root, ignore_errors=True)
 
     if worker:
         install_whl_global(whl_path)

@@ -164,3 +164,111 @@ class TestBuildAndInstall:
         mock_install_plugin.assert_called_once()
         mock_install_whl_global.assert_called_once_with(FAKE_WHL_PATH)
         mock_install_worker_dependencies.assert_called_once_with(FAKE_ENGINE_ROOT)
+
+    @patch("scripts.build_plugin.install_plugin")
+    @patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH)
+    @patch("scripts.build_plugin.build_plugin")
+    @patch("scripts.build_plugin.find_runuat", return_value="/fake/runuat")
+    @patch("scripts.build_plugin.check_configuration_warnings")
+    @patch("scripts.build_plugin.find_engine_root", return_value=FAKE_ENGINE_ROOT)
+    def test_default_output_folder_is_removed_after_install(
+        self,
+        mock_find_engine,
+        mock_check_warnings,
+        mock_find_runuat,
+        mock_build_plugin,
+        mock_build_whl,
+        mock_install_plugin,
+    ):
+        def fake_build(runuat_path, plugin_input_folder, output_folder):
+            assert not os.path.exists(output_folder)
+            os.makedirs(os.path.join(output_folder, "Binaries"))
+
+        install_saw_build_output = []
+
+        def fake_install(engine_root, output_folder, whl_path, binaries):
+            install_saw_build_output.append(os.path.isdir(os.path.join(output_folder, "Binaries")))
+
+        mock_build_plugin.side_effect = fake_build
+        mock_install_plugin.side_effect = fake_install
+
+        build_and_install(install=True)
+
+        output_folder = mock_build_plugin.call_args.args[2]
+        assert mock_install_plugin.call_args.args[1] == output_folder
+        assert install_saw_build_output == [True]
+        assert not os.path.exists(os.path.dirname(output_folder))
+
+    @patch("scripts.build_plugin.install_plugin")
+    @patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH)
+    @patch("scripts.build_plugin.build_plugin", side_effect=RuntimeError("build failed"))
+    @patch("scripts.build_plugin.find_runuat", return_value="/fake/runuat")
+    @patch("scripts.build_plugin.check_configuration_warnings")
+    @patch("scripts.build_plugin.find_engine_root", return_value=FAKE_ENGINE_ROOT)
+    def test_default_output_folder_is_removed_when_build_fails(
+        self,
+        mock_find_engine,
+        mock_check_warnings,
+        mock_find_runuat,
+        mock_build_plugin,
+        mock_build_whl,
+        mock_install_plugin,
+    ):
+        with pytest.raises(RuntimeError):
+            build_and_install(install=True)
+
+        output_folder = mock_build_plugin.call_args.args[2]
+        assert not os.path.exists(os.path.dirname(output_folder))
+
+    @patch("scripts.build_plugin.install_plugin")
+    @patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH)
+    @patch("scripts.build_plugin.build_plugin")
+    @patch("scripts.build_plugin.find_runuat", return_value="/fake/runuat")
+    @patch("scripts.build_plugin.check_configuration_warnings")
+    @patch("scripts.build_plugin.find_engine_root", return_value=FAKE_ENGINE_ROOT)
+    def test_given_output_folder_is_kept(
+        self,
+        mock_find_engine,
+        mock_check_warnings,
+        mock_find_runuat,
+        mock_build_plugin,
+        mock_build_whl,
+        mock_install_plugin,
+        tmp_path,
+    ):
+        given = tmp_path / "out"
+        mock_build_plugin.side_effect = lambda runuat, plugin, output_folder: os.makedirs(
+            output_folder
+        )
+
+        build_and_install(output_folder=str(given), install=True)
+
+        assert mock_build_plugin.call_args.args[2] == str(given)
+        assert mock_install_plugin.call_args.args[1] == str(given)
+        assert given.is_dir()
+
+    @patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH)
+    @patch("scripts.build_plugin.build_plugin")
+    @patch("scripts.build_plugin.find_runuat", return_value="/fake/runuat")
+    @patch("scripts.build_plugin.check_configuration_warnings")
+    @patch("scripts.build_plugin.find_engine_root", return_value=FAKE_ENGINE_ROOT)
+    def test_build_only_run_keeps_default_output_folder(
+        self,
+        mock_find_engine,
+        mock_check_warnings,
+        mock_find_runuat,
+        mock_build_plugin,
+        mock_build_whl,
+        tmp_path,
+    ):
+        temp_root = tmp_path / "root"
+        temp_root.mkdir()
+        mock_build_plugin.side_effect = lambda runuat, plugin, output_folder: os.makedirs(
+            output_folder
+        )
+
+        with patch("scripts.build_plugin.tempfile.mkdtemp", return_value=str(temp_root)):
+            build_and_install()
+
+        assert mock_build_plugin.call_args.args[2] == str(temp_root / "package")
+        assert (temp_root / "package").is_dir()
