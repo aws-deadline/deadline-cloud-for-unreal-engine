@@ -6,6 +6,7 @@ import os
 import re
 import ast
 import sys
+import time
 import traceback
 from unittest.mock import Mock, PropertyMock, patch, mock_open
 
@@ -1640,3 +1641,72 @@ class TestUnrealAdaptor_maybe_submit_renders_to_perforce:
 
         # THEN — file was overwritten (new content from session_output)
         assert prior_frame.read_bytes() == b"x" * 16
+
+
+class TestUnrealAdaptor_regex_callbacks:
+    @pytest.mark.parametrize(
+        "callback_index, line, expected_groups",
+        [
+            (
+                0,
+                "LogInit: Engine Version: 5.4.4-35576357+++UE5+Release-5.4",
+                ("5.4.4-35576357+++UE5+Release-5.4",),
+            ),
+            (
+                0,
+                'LogCsvProfiler: Display: Metadata set : engineversion="5.4.4-35576357+++UE5+Release-5.4"',
+                ("5.4.4-35576357+++UE5+Release-5.4",),
+            ),
+            (
+                1,
+                "[2026.11.30-13.20.42:262][256]LogPython: Render Executor: Progress: 0.11415524641051888",
+                ("0.11415524641051888",),
+            ),
+            (
+                2,
+                "[2026.11.30-13.21.27:891][138]LogMovieRenderPipeline: MoviePipelineLinearExecutorBase finished 1 jobs in +00:01:38.812.",
+                ("1",),
+            ),
+            (
+                3,
+                "[2026.11.30-13.20.42:262][256]LogPython: Error: Traceback (most recent call last):",
+                (),
+            ),
+            (
+                4,
+                "[2026.11.30-13.20.42:262][256]LogPython: Custom Step Executor: Progress: 50.0",
+                ("50.0",),
+            ),
+            (
+                6,
+                "[2026.11.30-13.20.42:262][256]LogPython: Custom Step Executor: Error: script failed",
+                (),
+            ),
+        ],
+    )
+    def test_match_covers_whole_line(
+        self, init_data: dict, callback_index: int, line: str, expected_groups: tuple
+    ) -> None:
+        # _handle_error reports match.group(0), so a match must keep the whole line.
+        callback = UnrealAdaptor(init_data)._get_regex_callbacks()[callback_index]
+
+        match = callback.get_match(line)
+
+        assert match is not None
+        assert match.group(0) == line
+        assert match.groups() == expected_groups
+
+    def test_long_line_without_match_is_fast(self, init_data: dict) -> None:
+        # Unreal can print lines over 100,000 characters (e.g. a material's shader map key).
+        # With unanchored ".*" patterns, matching such a line took over a minute.
+        line = "[2026.11.30-13.06.29:950][  0]LogMaterial: Display: WorldGridMaterial: MATSM_" + (
+            "F352F674A0D503790A5235582FBA6412_PCD3D_SM6_" * 1200
+        )
+        callbacks = UnrealAdaptor(init_data)._get_regex_callbacks()
+
+        start = time.perf_counter()
+        matches = [callback.get_match(line) for callback in callbacks]
+        elapsed = time.perf_counter() - start
+
+        assert matches == [None] * len(callbacks)
+        assert elapsed < 1.0

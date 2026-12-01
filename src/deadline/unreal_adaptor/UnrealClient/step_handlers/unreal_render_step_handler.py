@@ -601,7 +601,7 @@ class UnrealRenderStepHandler(BaseStepHandler):
         :return: A list of regular expression patterns
         :rtype: list[re.Pattern]
         """
-        return [re.compile(".*Render Executor: Progress: ([0-9.]+)")]
+        return [re.compile("^.*Render Executor: Progress: ([0-9.]+)")]
 
     @staticmethod
     def regex_pattern_complete() -> list[re.Pattern]:
@@ -612,8 +612,8 @@ class UnrealRenderStepHandler(BaseStepHandler):
         :rtype: list[re.Pattern]
         """
         return [
-            re.compile(".*Render Executor: Rendering is complete"),
-            re.compile(".* finished ([0-9]+) jobs in .*"),
+            re.compile("^.*Render Executor: Rendering is complete"),
+            re.compile("^.* finished ([0-9]+) jobs in .*"),
         ]
 
     @staticmethod
@@ -624,7 +624,7 @@ class UnrealRenderStepHandler(BaseStepHandler):
         :return: A list of regular expression patterns
         :rtype: list[re.Pattern]
         """
-        return [re.compile(".*Exception:.*|.*Render Executor: Error:.*|.*LogPython: Error:.*")]
+        return [re.compile("^(?:.*Exception:.*|.*Render Executor: Error:.*|.*LogPython: Error:.*)")]
 
     @staticmethod
     def executor_failed_callback(executor, pipeline, is_fatal, error):

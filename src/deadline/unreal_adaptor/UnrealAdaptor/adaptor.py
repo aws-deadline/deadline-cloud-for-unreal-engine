@@ -238,10 +238,12 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
         :rtype: list[RegexCallback]
         """
 
+        # Every line Unreal prints is checked with re.search, so patterns start with "^":
+        # an unanchored leading ".*" makes matching quadratic in the line length.
         # We should get UE version to write the telemetry in the most proper way
         callbacks: list[RegexCallback] = [
             RegexCallback(
-                [re.compile(".*Engine Version: (.*)"), re.compile('.*engineversion="([^"]*)"')],
+                [re.compile("^.*Engine Version: (.*)"), re.compile('^.*engineversion="([^"]*)"')],
                 self._handle_unreal_engine_version,
             )
         ]
