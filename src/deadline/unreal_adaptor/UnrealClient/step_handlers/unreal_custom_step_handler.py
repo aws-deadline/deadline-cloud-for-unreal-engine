@@ -18,15 +18,15 @@ logger = get_logger()
 class UnrealCustomStepHandler(BaseStepHandler):
     @staticmethod
     def regex_pattern_progress() -> list[re.Pattern]:
-        return [re.compile(".*Custom Step Executor: Progress: ([0-9.]+)")]
+        return [re.compile("^.*Custom Step Executor: Progress: ([0-9.]+)")]
 
     @staticmethod
     def regex_pattern_complete() -> list[re.Pattern]:
-        return [re.compile(".*Custom Step Executor: Complete"), re.compile(".*QUIT EDITOR")]
+        return [re.compile("^.*Custom Step Executor: Complete"), re.compile("^.*QUIT EDITOR")]
 
     @staticmethod
     def regex_pattern_error() -> list[re.Pattern]:
-        return [re.compile(".*Exception:.*|.*Custom Step Executor: Error:.*")]
+        return [re.compile("^(?:.*Exception:.*|.*Custom Step Executor: Error:.*)")]
 
     @staticmethod
     def validate_script(script_path: str) -> ModuleType:
