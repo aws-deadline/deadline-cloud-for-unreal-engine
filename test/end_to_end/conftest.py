@@ -1187,6 +1187,13 @@ def create_readonly_test_project(request) -> Generator[Tuple[str, str], None, No
 
     yield dest_path, project_path
 
+    # Cleanup: remove the temporary project directory
+    try:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        logger.info(f"Cleaned up project folder: {temp_dir}")
+    except Exception as e:
+        logger.warning(f"Failed to clean up project folder {temp_dir}: {e}")
+
 
 @pytest.fixture(scope="session")
 def session() -> boto3.Session:
