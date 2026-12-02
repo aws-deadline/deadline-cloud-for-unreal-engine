@@ -593,27 +593,36 @@ def build_and_install(
 
     runuat_path = find_runuat(engine_root)
 
-    # Create a TemporaryDirectory to build into if no output_folder given
-    output_folder = output_folder or tempfile.TemporaryDirectory().name
+    # Build into a temporary folder if no output_folder given, and remove it afterwards.
+    # A user-supplied output_folder is never deleted.
+    temp_base = ""
+    if not output_folder:
+        temp_base = tempfile.mkdtemp()
+        # RunUAT creates the package folder itself, so hand it a path that does not exist yet
+        output_folder = os.path.join(temp_base, "plugin")
 
-    # Either input_folder path to .uplugin is given, or we assume you're in the root of the repo
-    plugin_input_folder = uplugin_path or get_input_uplugin_path()
+    try:
+        # Either input_folder path to .uplugin is given, or we assume you're in the root of the repo
+        plugin_input_folder = uplugin_path or get_input_uplugin_path()
 
-    if binaries:
-        build_plugin(runuat_path, plugin_input_folder, output_folder)
+        if binaries:
+            build_plugin(runuat_path, plugin_input_folder, output_folder)
 
-    whl_path = build_whl()
+        whl_path = build_whl()
 
-    if install:
-        install_plugin(engine_root, output_folder, whl_path, binaries)
+        if install:
+            install_plugin(engine_root, output_folder, whl_path, binaries)
 
-    if worker:
-        install_whl_global(whl_path)
-        install_worker_dependencies(engine_root)
-        _warn_if_deadline_worker_service_running()
+        if worker:
+            install_whl_global(whl_path)
+            install_worker_dependencies(engine_root)
+            _warn_if_deadline_worker_service_running()
 
-    if test:
-        install_test_content(get_plugin_folder(engine_root))
+        if test:
+            install_test_content(get_plugin_folder(engine_root))
+    finally:
+        if temp_base:
+            shutil.rmtree(temp_base, ignore_errors=True)
 
 
 def main():
