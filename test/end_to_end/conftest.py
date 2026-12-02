@@ -1189,7 +1189,7 @@ def create_readonly_test_project(request) -> Generator[Tuple[str, str], None, No
 
     # Cleanup: remove the temporary project directory
     try:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        shutil.rmtree(temp_dir)
         logger.info(f"Cleaned up project folder: {temp_dir}")
     except Exception as e:
         logger.warning(f"Failed to clean up project folder {temp_dir}: {e}")
