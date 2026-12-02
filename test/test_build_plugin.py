@@ -1,5 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
+from typing import List
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -164,3 +165,48 @@ class TestBuildAndInstall:
         mock_install_plugin.assert_called_once()
         mock_install_whl_global.assert_called_once_with(FAKE_WHL_PATH)
         mock_install_worker_dependencies.assert_called_once_with(FAKE_ENGINE_ROOT)
+
+
+class TestBuildAndInstallOutputFolder:
+    def _run(self, built_into, build_error=None, **kwargs):
+        """Run build_and_install with a fake build step that records its output folder."""
+
+        def fake_build(runuat_path, plugin_folder, output_folder):
+            built_into.append(output_folder)
+            os.makedirs(os.path.join(output_folder, "HostProject"))
+            if build_error:
+                raise build_error
+
+        with (
+            patch("scripts.build_plugin.find_engine_root", return_value=FAKE_ENGINE_ROOT),
+            patch("scripts.build_plugin.check_configuration_warnings"),
+            patch("scripts.build_plugin.find_runuat", return_value="/fake/runuat"),
+            patch("scripts.build_plugin.get_input_uplugin_path", return_value="/fake/plugin"),
+            patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH),
+            patch("scripts.build_plugin.build_plugin", side_effect=fake_build),
+        ):
+            build_and_install(**kwargs)
+
+    def test_temporary_output_folder_removed_after_build(self):
+        built_into: List[str] = []
+
+        self._run(built_into)
+
+        assert not os.path.exists(os.path.dirname(built_into[0]))
+
+    def test_temporary_output_folder_removed_when_build_fails(self):
+        built_into: List[str] = []
+
+        with pytest.raises(RuntimeError):
+            self._run(built_into, build_error=RuntimeError("boom"))
+
+        assert not os.path.exists(os.path.dirname(built_into[0]))
+
+    def test_user_supplied_output_folder_is_kept(self, tmp_path):
+        out = str(tmp_path / "out")
+        built_into: List[str] = []
+
+        self._run(built_into, output_folder=out)
+
+        assert built_into == [out]
+        assert os.path.isdir(os.path.join(out, "HostProject"))
