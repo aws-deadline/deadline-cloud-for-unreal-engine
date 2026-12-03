@@ -1,3 +1,8 @@
+## 1.2.0 (2026-12-03)
+
+### Bug Fixes
+* Fixed the Unreal adaptor stalling for a long time, sometimes over a minute, on very long lines of Unreal output. Unreal 5.4 prints one such line on a fresh worker when a shader map isn't in the derived data cache. On Windows, this stall could make `daemon start` fail with a pipe error. (#444)
+* Now requires `deadline` >= 0.61.0. This fixes a `TypeError` when submitting jobs with job attachments, and when running `deadline job download-output`, `download-input` or the `deadline manifest` commands, if the service returns new queue job attachment settings. (#448)
 ## 1.1.3 (2026-11-23)
 
 ### Bug Fixes
