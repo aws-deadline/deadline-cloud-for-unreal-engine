@@ -27,6 +27,21 @@ hatch build
 hatch run test
 ```
 
+### Dependency bundle smoke test
+
+The Dependency bundle smoke test PR workflow runs the real `depsBundle.py`
+bundler on Windows, then checks imports from the extracted dependency zip in
+Python 3.9, 3.10, and 3.11. The checks cover the Deadline client, AWS SDK, console
+sign-in, native extensions, and Perforce (`P4`/`P4API`). No Unreal installation or
+AWS credentials are required.
+
+The workflow uses the shared
+[`reusable_dependency_bundle_smoke.yml`](https://github.com/aws-deadline/.github/blob/mainline/.github/workflows/reusable_dependency_bundle_smoke.yml).
+Keep its Python versions aligned with `SUPPORTED_PYTHON_VERSIONS` in
+`depsBundle.py`. To build the same zip locally, run `python depsBundle.py` from
+the repository root in a Windows Python 3.13 environment with `pip` installed.
+The zip is written to `dependency_bundle/`.
+
 ### Run E2E tests
 
 End to end tests validate a more complete render job workflow than our unit tests.  They create associated test resouces and attempt to submit and run jobs locally.
