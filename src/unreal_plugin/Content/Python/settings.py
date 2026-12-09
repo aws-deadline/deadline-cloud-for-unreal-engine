@@ -17,6 +17,24 @@ from deadline.unreal_logger import get_logger
 
 logger = get_logger()
 
+# The AWS region each farm was listed in, by farm ID. deadline lists farms in every region, so a
+# farm can be in another region than the profile's, and calls for it have to go there.
+_farm_regions: dict[str, str] = {}
+
+
+def _save_farm_region(farm_id: str) -> None:
+    """
+    Saves the region the farm was listed in as defaults.farm_region, which the library calls
+    the default farm in: listing its queues and storage profiles, and submitting. The config
+    keeps the region under the farm's ID, so the farm has to be the default already.
+    """
+    region = _farm_regions.get(farm_id)
+    if not farm_id or not region or config_file.get_setting("defaults.farm_id") != farm_id:
+        return
+    if config_file.get_setting("defaults.farm_region") != region:
+        logger.info(f"set aws string config setting defaults.farm_region value: {region}")
+        config_file.set_setting("defaults.farm_region", region)
+
 
 def create_aws_entity(entity_descriptor: dict[str, Any], id_field: str) -> unreal.UnrealAwsEntity:
     """
@@ -122,6 +140,9 @@ class DeadlineCloudSettingsLibraryImplementation(unreal.DeadlineCloudSettingsLib
                 config.set_setting(setting_name, setting_value)
             else:
                 logger.info(f"{setting_name} unchanged (already {setting_value}), skipping update")
+            if setting_name == "defaults.farm_id":
+                # Even when the farm is unchanged, its region may never have been saved.
+                _save_farm_region(setting_value)
         except Exception as e:
             logger.error(f"Error in set_aws_string_config_setting: {e!s}")
 
@@ -130,9 +151,18 @@ class DeadlineCloudSettingsLibraryImplementation(unreal.DeadlineCloudSettingsLib
         try:
             response = api.list_farms()
             farms_list = [create_aws_entity(item, "farmId") for item in response["farms"]]
+            _farm_regions.update(
+                {item["farmId"]: item["region"] for item in response["farms"] if item.get("region")}
+            )
         # TODO: do proper exception handling
         except Exception:
             return []
+        try:
+            # A default farm saved before its region was, such as by an older plugin, gets it now,
+            # so its queues, storage profiles and jobs go to its region.
+            _save_farm_region(config_file.get_setting("defaults.farm_id"))
+        except Exception as e:
+            logger.error(f"Error saving the default farm's region: {e!s}")
         return farms_list
 
     @unreal.ufunction(override=True)
