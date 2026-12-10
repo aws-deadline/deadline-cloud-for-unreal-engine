@@ -6,6 +6,7 @@ import pytest
 
 from scripts.build_plugin import (
     build_and_install,
+    find_unreal_engine,
     get_pywin32_requirement,
     install_whl_to_plugin,
     install_whl_global,
@@ -272,3 +273,34 @@ class TestBuildAndInstall:
 
         assert mock_build_plugin.call_args.args[2] == str(temp_root / "package")
         assert (temp_root / "package").is_dir()
+
+
+class TestFindUnrealEngine:
+    @staticmethod
+    def _install(tmp_path, *versions):
+        for version in versions:
+            (tmp_path / f"UE_{version}" / "Engine").mkdir(parents=True)
+
+    @pytest.mark.parametrize(
+        "installed, expected",
+        [
+            (["5.8", "5.10"], "5.10"),
+            (["5.9", "5.10"], "5.10"),
+            (["5.10"], "5.10"),
+            (["5.8", "5.9"], "5.9"),
+        ],
+    )
+    def test_picks_latest_version_numerically(self, tmp_path, installed, expected):
+        self._install(tmp_path, *installed)
+
+        assert find_unreal_engine(str(tmp_path)) == str(tmp_path / f"UE_{expected}")
+
+    def test_ignores_non_numeric_folders(self, tmp_path):
+        self._install(tmp_path, "5.9", "Custom")
+
+        assert find_unreal_engine(str(tmp_path)) == str(tmp_path / "UE_5.9")
+
+    def test_requested_version_is_used(self, tmp_path):
+        self._install(tmp_path, "5.8", "5.10")
+
+        assert find_unreal_engine(str(tmp_path), "5.8") == str(tmp_path / "UE_5.8")

@@ -43,6 +43,15 @@ def get_pywin32_requirement() -> str:
     return f"pywin32=={version}"
 
 
+def _version_key(version: str) -> Tuple[int, ...]:
+    """Numeric sort key for a version such as "5.10", so 5.10 sorts after 5.9."""
+    return tuple(int(part) for part in version.split("."))
+
+
+def _is_numeric_version(version: str) -> bool:
+    return all(part.isdigit() for part in version.split("."))
+
+
 def find_unreal_engine(folder: str, version: Optional[str] = None) -> str:
     """
     Finds a version in the given folder by searching for all subfolders which begin with "UE_" and comparing the
@@ -65,8 +74,9 @@ def find_unreal_engine(folder: str, version: Optional[str] = None) -> str:
         check_version = "5.8"
         for subfolder in os.listdir(folder):
             if subfolder.startswith("UE_"):
-                version = subfolder.split("_")[1]
-                check_version = max(check_version, version)
+                candidate = subfolder.split("_")[1]
+                if _is_numeric_version(candidate):
+                    check_version = max(check_version, candidate, key=_version_key)
 
     engine_root = os.path.join(folder, "UE_" + check_version)
     if not os.path.exists(os.path.join(engine_root, "Engine")):
