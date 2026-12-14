@@ -1,3 +1,7 @@
+## 1.2.1 (2026-12-14)
+
+### Bug Fixes
+* `build_plugin.py` now finds the newest installed Unreal Engine version when you don't pass `--engine-root` or a version. Before, it compared version folder names as text, so 5.10 sorted below 5.8. It then picked an older engine or failed with "Could not find Unreal Engine folder". It also skips `UE_` folders whose names aren't version numbers, such as `UE_Custom`. (#453)
 ## 1.2.0 (2026-12-03)
 
 ### Bug Fixes
