@@ -283,6 +283,9 @@ class TestParseClientFailure:
             '{"a":' + "[" * 100000 + "]" * 100000 + "}",
             '{"exception_type":"X","frames":[' + '["a",1,"f"],' * 10000 + '["a",1,"f"]]}',
         ],
+        # Short ids: pytest puts the test id in an environment variable, which Windows limits to
+        # 32,767 characters.
+        ids=["infinity", "nan", "deep_nesting", "oversized"],
     )
     def test_hostile_payload_never_raises(self, payload: str) -> None:
         assert parse_client_failure(payload) is None
