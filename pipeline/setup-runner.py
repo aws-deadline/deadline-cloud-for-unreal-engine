@@ -385,14 +385,40 @@ def get_pywin32_requirement():
     return version, f"pywin32=={version}"
 
 
+def find_ue_python(install_dir):
+    """Return UE's bundled Win64 python.exe, or None if the install has none.
+
+    UE 5.8 and earlier ship it at Engine/Binaries/ThirdParty/Python3/Win64. UE 5.9
+    and later put it under a Python version directory, such as Python3/3.13/Win64;
+    if several exist, the highest version is used.
+    """
+    python3_root = install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+    unversioned = python3_root / "Win64" / "python.exe"
+    if unversioned.is_file():
+        return unversioned
+
+    versioned = []
+    if python3_root.is_dir():
+        for version_dir in python3_root.iterdir():
+            parts = version_dir.name.split(".")
+            python_exe = version_dir / "Win64" / "python.exe"
+            if all(part.isdigit() for part in parts) and python_exe.is_file():
+                versioned.append((tuple(int(part) for part in parts), python_exe))
+    if not versioned:
+        return None
+    return max(versioned)[1]
+
+
 def ensure_ue_python_dependencies(install_dir):
     """Install Windows modules required by the adaptor inside UE's Python."""
     pywin32_version, pywin32_requirement = get_pywin32_requirement()
-    python_exe = (
-        install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3" / "Win64" / "python.exe"
-    )
-    if not python_exe.exists():
-        print(f"ERROR: Unreal Python not found at {python_exe}")
+    python_exe = find_ue_python(install_dir)
+    if python_exe is None:
+        python3_root = install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+        print(
+            f"ERROR: Unreal Python not found at {python3_root / 'Win64' / 'python.exe'} "
+            f"or {python3_root / '<version>' / 'Win64' / 'python.exe'}"
+        )
         sys.exit(1)
 
     result = subprocess.run(

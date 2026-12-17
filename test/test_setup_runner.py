@@ -115,3 +115,53 @@ def test_configure_unreal_build_tool_disables_uba(tmp_path, monkeypatch):
         encoding="utf-8"
     )
     assert "<bAllowUBAExecutor>false</bAllowUBAExecutor>" in config
+
+
+def _make_ue_python(install_dir, *version_dirs):
+    """Create Engine/Binaries/ThirdParty/Python3/<version_dir>/python.exe for each version_dir."""
+    python3_root = install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+    for version_dir in version_dirs:
+        (python3_root / version_dir).mkdir(parents=True)
+        (python3_root / version_dir / "python.exe").write_text("")
+    return python3_root
+
+
+def test_find_ue_python_unversioned_layout(tmp_path):
+    # UE 5.8 and earlier
+    python3_root = _make_ue_python(tmp_path, "Win64")
+    assert setup_runner.find_ue_python(tmp_path) == python3_root / "Win64" / "python.exe"
+
+
+def test_find_ue_python_versioned_layout(tmp_path):
+    # UE 5.9 and later
+    python3_root = _make_ue_python(tmp_path, Path("3.13") / "Win64")
+    assert setup_runner.find_ue_python(tmp_path) == python3_root / "3.13" / "Win64" / "python.exe"
+
+
+def test_find_ue_python_highest_numeric_version_wins(tmp_path):
+    python3_root = _make_ue_python(
+        tmp_path, Path("3.9") / "Win64", Path("3.13") / "Win64", Path("latest") / "Win64"
+    )
+    assert setup_runner.find_ue_python(tmp_path) == python3_root / "3.13" / "Win64" / "python.exe"
+
+
+def test_find_ue_python_prefers_unversioned_layout(tmp_path):
+    python3_root = _make_ue_python(tmp_path, "Win64", Path("3.13") / "Win64")
+    assert setup_runner.find_ue_python(tmp_path) == python3_root / "Win64" / "python.exe"
+
+
+def test_find_ue_python_ignores_version_dir_without_win64_python(tmp_path):
+    python3_root = tmp_path / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+    (python3_root / "3.13" / "Mac" / "bin").mkdir(parents=True)
+    assert setup_runner.find_ue_python(tmp_path) is None
+
+
+def test_find_ue_python_missing(tmp_path):
+    assert setup_runner.find_ue_python(tmp_path) is None
+
+
+def test_ensure_ue_python_dependencies_exits_without_python(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        setup_runner.ensure_ue_python_dependencies(tmp_path)
+    assert exc_info.value.code == 1
+    assert "Unreal Python not found" in capsys.readouterr().out
