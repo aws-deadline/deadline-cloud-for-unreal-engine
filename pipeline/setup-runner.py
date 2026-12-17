@@ -55,6 +55,15 @@ UE_INSTALLERS = {
             "type": "zip",
         },
     },
+    "5.9": {
+        "windows": {
+            "s3_key": "unrealengine/ci-source-artifacts/v1/5.9/UnrealEngine_5.9_Win.zip",
+            "sha256": "3050ff374a6b80c040a7ae47ef1cf75f93cd75f28e111ab262d86b5ba4d70bc0",
+            "size": 12285296384,
+            "archive_root": "UE_5.9",
+            "type": "zip",
+        },
+    },
 }
 
 UE_INSTALL_PATHS = {
@@ -66,6 +75,9 @@ UE_INSTALL_PATHS = {
     },
     "5.8": {
         "windows": Path("C:/Program Files/Epic Games/UE_5.8"),
+    },
+    "5.9": {
+        "windows": Path("C:/Program Files/Epic Games/UE_5.9"),
     },
 }
 
@@ -502,7 +514,7 @@ if __name__ == "__main__":
         "--versions",
         nargs="+",
         required=True,
-        help="UE versions to install (e.g., 5.6 5.7 5.8)",
+        help="UE versions to install (e.g., 5.6 5.7 5.8 5.9)",
     )
     args = parser.parse_args()
 

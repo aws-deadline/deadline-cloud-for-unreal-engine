@@ -13,8 +13,12 @@ setup_runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup_runner)
 
 
+def test_install_paths_cover_every_installer():
+    assert set(setup_runner.UE_INSTALL_PATHS) == set(setup_runner.UE_INSTALLERS)
+
+
 def test_supported_installers_are_immutable_ci_artifacts():
-    assert set(setup_runner.UE_INSTALLERS) == {"5.6", "5.7", "5.8"}
+    assert set(setup_runner.UE_INSTALLERS) == {"5.6", "5.7", "5.8", "5.9"}
 
     for version, platforms in setup_runner.UE_INSTALLERS.items():
         installer = platforms["windows"]
