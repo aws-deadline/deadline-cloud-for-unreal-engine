@@ -30,7 +30,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Windows only: the adaptor and submitter support only Windows (see README, pyproject classifiers).
+        os: [windows-latest]
         python-version: ['3.9', '3.10', '3.11']
     uses: aws-deadline/.github/.github/workflows/reusable_python_build.yml@mainline
     with:
