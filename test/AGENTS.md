@@ -18,7 +18,9 @@ Test suite for `deadline-cloud-for-unreal-engine` Python packages.
 Tests for `src/deadline/unreal_adaptor`
 
 - `unit/UnrealAdaptor/test_adaptor.py` — Main adaptor class (lifecycle, subprocess, IPC)
+- `unit/UnrealAdaptor/test_failures.py` — Failure classification, client failure sanitizing, error telemetry fields
 - `unit/UnrealClient/test_client.py` — In-UE client
+- `unit/UnrealClient/test_failure_marker.py` — Marker line printed for exceptions inside UE
 - `unit/UnrealClient/step_handlers/` — Step handlers (render, custom script, frames-per-task)
 
 ### deadline_submitter_for_unreal
