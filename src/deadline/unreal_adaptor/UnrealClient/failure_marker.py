@@ -53,4 +53,6 @@ def report_failure(exc: BaseException) -> None:
         # handlers' error patterns, and this must work even when the logger can't be imported.
         print(format_failure_marker(exc), file=sys.stdout, flush=True)
     except Exception:
+        # Reporting is best effort. The caller re-raises the original exception, which must not
+        # be replaced by a failure to report it.
         pass

@@ -3,6 +3,8 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from deadline.unreal_adaptor.UnrealClient.failure_marker import (
     FAILURE_MARKER,
     MAX_FIELD_LENGTH,
@@ -24,10 +26,9 @@ def _payload(line: str) -> dict:
 
 
 def test_format_failure_marker_has_type_and_frames_only() -> None:
-    try:
+    with pytest.raises(RuntimeError) as exc_info:
         _raise_nested(0)
-    except RuntimeError as e:
-        line = format_failure_marker(e)
+    line = format_failure_marker(exc_info.value)
 
     payload = _payload(line)
     assert "\n" not in line
@@ -38,10 +39,9 @@ def test_format_failure_marker_has_type_and_frames_only() -> None:
 
 
 def test_format_failure_marker_keeps_innermost_frames() -> None:
-    try:
+    with pytest.raises(RuntimeError) as exc_info:
         _raise_nested(MAX_FRAMES + 5)
-    except RuntimeError as e:
-        payload = _payload(format_failure_marker(e))
+    payload = _payload(format_failure_marker(exc_info.value))
 
     assert len(payload["frames"]) == MAX_FRAMES
     assert all(frame[2] == "_raise_nested" for frame in payload["frames"])
@@ -49,10 +49,9 @@ def test_format_failure_marker_keeps_innermost_frames() -> None:
 
 def test_format_failure_marker_truncates_long_fields() -> None:
     error_type = type("E" * (MAX_FIELD_LENGTH + 10), (Exception,), {})
-    try:
+    with pytest.raises(error_type) as exc_info:
         raise error_type()
-    except Exception as e:
-        payload = _payload(format_failure_marker(e))
+    payload = _payload(format_failure_marker(exc_info.value))
 
     assert len(payload["exception_type"]) == MAX_FIELD_LENGTH
 
