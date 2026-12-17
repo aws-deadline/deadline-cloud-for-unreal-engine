@@ -20,7 +20,7 @@ if ($Versions.Count -eq 0) {
         @($env:UE_VERSIONS -split "[,;\s]+" | Where-Object { $_ })
     }
     else {
-        @("5.6", "5.7", "5.8")
+        @("5.6", "5.7", "5.8", "5.9")
     }
 }
 

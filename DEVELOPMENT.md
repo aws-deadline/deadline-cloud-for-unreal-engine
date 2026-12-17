@@ -60,7 +60,9 @@ When making C++ changes before testing you'll need to rebuild and copy your modi
 
 ### Testing Python Changes
 
-When making changes to the Python submitter you'll need to rebuild and install your .whl file, adjusting paths to your local installation:
+When making changes to the Python submitter you'll need to rebuild and install your .whl file, adjusting paths to your local installation.
+Unreal Engine 5.9 and later ship their Python under a Python version directory (`Engine\Binaries\ThirdParty\Python3\3.13\Win64\python`);
+5.8 and earlier use `Engine\Binaries\ThirdParty\Python3\Win64\python`, as in this 5.5 example:
 
 ```
 // Install hatch if not yet installed

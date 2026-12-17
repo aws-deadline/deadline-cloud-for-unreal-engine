@@ -126,7 +126,19 @@ if not exist %SitePackagesPath% (
 
 REM 6. Install deadline-cloud-for-unreal to UE Plugin site-packages in editable mode
 echo Install deadline-cloud-for-unreal to UE Plugin site-packages in editable mode
-"C:\Program Files\Epic Games\UE_%UnrealVersion%\Engine\Binaries\ThirdParty\Python3\Win64\python.exe" -m pip install -e %cd% --target %SitePackagesPath% --upgrade
+REM UE 5.8 and earlier ship Python at Python3\Win64; UE 5.9 and later under a
+REM Python version directory such as Python3\3.13\Win64. A UE install has one.
+set "UEPythonRoot=C:\Program Files\Epic Games\UE_%UnrealVersion%\Engine\Binaries\ThirdParty\Python3"
+set "UEPython=%UEPythonRoot%\Win64\python.exe"
+if not exist "%UEPython%" (
+    for /d %%v in ("%UEPythonRoot%\*") do if exist "%%~v\Win64\python.exe" set "UEPython=%%~v\Win64\python.exe"
+)
+if not exist "%UEPython%" (
+    echo ERROR: Unreal Python not found under %UEPythonRoot%
+    pause
+    exit /b 1
+)
+"%UEPython%" -m pip install -e %cd% --target %SitePackagesPath% --upgrade
 
 REM 7. Clear build TMP folder
 echo Clear build TMP folder %OutputDirectory%
