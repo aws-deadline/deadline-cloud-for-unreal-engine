@@ -7,10 +7,13 @@ import pytest
 from scripts.build_plugin import (
     build_and_install,
     find_unreal_engine,
+    find_unreal_python_dir,
+    get_unreal_python_path,
     get_pywin32_requirement,
     install_whl_to_plugin,
     install_whl_global,
     install_worker_dependencies,
+    unreal_python_has_deadline_installed,
 )
 
 import os
@@ -304,3 +307,69 @@ class TestFindUnrealEngine:
         self._install(tmp_path, "5.8", "5.10")
 
         assert find_unreal_engine(str(tmp_path), "5.8") == str(tmp_path / "UE_5.8")
+
+
+def _make_unreal_python(engine_root, *version_dirs):
+    """Create Engine/Binaries/ThirdParty/Python3/<version_dir>/python.exe for each version_dir."""
+    python3_root = engine_root / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+    for version_dir in version_dirs:
+        win64 = python3_root / version_dir
+        win64.mkdir(parents=True)
+        (win64 / "python.exe").write_text("")
+    return python3_root
+
+
+class TestFindUnrealPython:
+    def test_unversioned_layout(self, tmp_path):
+        # Unreal Engine 5.8 and earlier
+        python3_root = _make_unreal_python(tmp_path, "Win64")
+
+        assert find_unreal_python_dir(str(tmp_path)) == str(python3_root / "Win64")
+        assert get_unreal_python_path(str(tmp_path)) == str(python3_root / "Win64" / "python.exe")
+
+    def test_versioned_layout(self, tmp_path):
+        # Unreal Engine 5.9 and later
+        python3_root = _make_unreal_python(tmp_path, os.path.join("3.13", "Win64"))
+
+        assert find_unreal_python_dir(str(tmp_path)) == str(python3_root / "3.13" / "Win64")
+        assert get_unreal_python_path(str(tmp_path)) == str(
+            python3_root / "3.13" / "Win64" / "python.exe"
+        )
+
+    def test_highest_numeric_version_wins(self, tmp_path):
+        python3_root = _make_unreal_python(
+            tmp_path,
+            os.path.join("3.9", "Win64"),
+            os.path.join("3.13", "Win64"),
+            os.path.join("not-a-version", "Win64"),
+        )
+
+        assert find_unreal_python_dir(str(tmp_path)) == str(python3_root / "3.13" / "Win64")
+
+    def test_unversioned_layout_preferred(self, tmp_path):
+        python3_root = _make_unreal_python(tmp_path, "Win64", os.path.join("3.13", "Win64"))
+
+        assert find_unreal_python_dir(str(tmp_path)) == str(python3_root / "Win64")
+
+    def test_version_dir_without_win64_python_is_ignored(self, tmp_path):
+        python3_root = tmp_path / "Engine" / "Binaries" / "ThirdParty" / "Python3"
+        (python3_root / "3.13" / "Mac" / "bin").mkdir(parents=True)
+
+        assert find_unreal_python_dir(str(tmp_path)) is None
+
+    def test_missing_python_raises(self, tmp_path):
+        assert find_unreal_python_dir(str(tmp_path)) is None
+        with pytest.raises(Exception, match="Could not find a Python executable"):
+            get_unreal_python_path(str(tmp_path))
+
+    @patch("scripts.build_plugin.sys.platform", "win32")
+    def test_deadline_installed_check_uses_versioned_lib(self, tmp_path):
+        python3_root = _make_unreal_python(tmp_path, os.path.join("3.13", "Win64"))
+        deadline_folder = python3_root / "3.13" / "Win64" / "Lib" / "deadline"
+        deadline_folder.mkdir(parents=True)
+
+        assert unreal_python_has_deadline_installed(str(tmp_path)) == (True, str(deadline_folder))
+
+    @patch("scripts.build_plugin.sys.platform", "win32")
+    def test_deadline_installed_check_without_python(self, tmp_path):
+        assert unreal_python_has_deadline_installed(str(tmp_path)) == (False, None)
