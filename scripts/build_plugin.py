@@ -16,9 +16,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Tuple, Optional
+from typing import Optional, Sequence, Tuple
 
-DEFAULT_UE_INSTALL_ROOT = "C:\\Program Files\\Epic Games"
+# The Epic Games Launcher installs to Program Files; newer installers default to the user profile.
+DEFAULT_UE_INSTALL_ROOTS = (
+    "C:\\Program Files\\Epic Games",
+    "~\\Epic Games",
+)
+DEFAULT_UE_INSTALL_ROOT = DEFAULT_UE_INSTALL_ROOTS[0]
 PLUGIN_FOLDER_NAME = "UnrealDeadlineCloudService"
 
 logger = logging.getLogger(__name__)
@@ -86,6 +91,48 @@ def find_unreal_engine(folder: str, version: Optional[str] = None) -> str:
             + "the folder where Unreal is installed (Should contain UE_VERSION.NUM subfolders)"
         )
     return engine_root
+
+
+def find_unreal_engine_in_roots(folders: Sequence[str], version: Optional[str] = None) -> str:
+    """
+    Like find_unreal_engine, but searches several install roots (the first existing root wins a tie).
+
+    With no version, the latest numeric UE_<version> install that has an Engine folder in any root is used.
+    """
+
+    existing = [folder for folder in folders if os.path.exists(folder)]
+    if not existing:
+        raise Exception(
+            "Could not find an Unreal Engine install folder at "
+            + " or ".join(folders)
+            + ", please supply an --engine-root to a valid Unreal installation or set UE_INSTALL_ROOT to "
+            + "the folder where Unreal is installed (Should contain UE_VERSION.NUM subfolders)"
+        )
+
+    found = []  # (version, engine_root), in folder order
+    for folder in existing:
+        for subfolder in os.listdir(folder):
+            candidate = subfolder.split("_", 1)[1] if subfolder.startswith("UE_") else ""
+            if not candidate or not _is_numeric_version(candidate):
+                continue
+            engine_root = os.path.join(folder, subfolder)
+            if os.path.isdir(os.path.join(engine_root, "Engine")):
+                found.append((candidate, engine_root))
+
+    if version:
+        matches = [root for found_version, root in found if found_version == version]
+    else:
+        latest = max((v for v, _ in found), key=_version_key, default=None)
+        matches = [root for found_version, root in found if found_version == latest]
+
+    if not matches:
+        # Nothing usable in any root: report the problem the way a single-root search does.
+        return find_unreal_engine(existing[0], version)
+    if len(matches) > 1:
+        logger.warning(
+            f"Found more than one install of the same version, using {matches[0]}: {matches}"
+        )
+    return matches[0]
 
 
 def get_plugin_folder(engine_root: str) -> str:
@@ -346,12 +393,17 @@ def find_engine_root(version: Optional[str] = None) -> str:
     """
     Find the latest version of Unreal Engine
 
+    Searches UE_INSTALL_ROOT if it is set, otherwise the default install locations.
+
     :return: Path to root of engine
     """
 
-    ue_install_root = os.environ.get("UE_INSTALL_ROOT", DEFAULT_UE_INSTALL_ROOT)
-    ue_install_root = os.path.expanduser(ue_install_root)
-    return find_unreal_engine(ue_install_root, version)
+    ue_install_root = os.environ.get("UE_INSTALL_ROOT")
+    if ue_install_root:
+        return find_unreal_engine(os.path.expanduser(ue_install_root), version)
+    return find_unreal_engine_in_roots(
+        [os.path.expanduser(root) for root in DEFAULT_UE_INSTALL_ROOTS], version
+    )
 
 
 def find_runuat(engine_root: str) -> str:

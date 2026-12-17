@@ -6,7 +6,9 @@ import pytest
 
 from scripts.build_plugin import (
     build_and_install,
+    find_engine_root,
     find_unreal_engine,
+    find_unreal_engine_in_roots,
     find_unreal_python_dir,
     get_unreal_python_path,
     get_pywin32_requirement,
@@ -373,3 +375,84 @@ class TestFindUnrealPython:
     @patch("scripts.build_plugin.sys.platform", "win32")
     def test_deadline_installed_check_without_python(self, tmp_path):
         assert unreal_python_has_deadline_installed(str(tmp_path)) == (False, None)
+
+
+class TestFindUnrealEngineInRoots:
+    @staticmethod
+    def _install(root, *versions):
+        for version in versions:
+            (root / f"UE_{version}" / "Engine").mkdir(parents=True)
+
+    def test_finds_an_install_in_the_second_root(self, tmp_path):
+        program_files, profile = tmp_path / "pf", tmp_path / "profile"
+        program_files.mkdir()
+        self._install(profile, "5.9")
+
+        result = find_unreal_engine_in_roots([str(program_files), str(profile)])
+
+        assert result == str(profile / "UE_5.9")
+
+    def test_latest_version_wins_across_roots(self, tmp_path):
+        program_files, profile = tmp_path / "pf", tmp_path / "profile"
+        self._install(program_files, "5.8")
+        self._install(profile, "5.9")
+
+        assert find_unreal_engine_in_roots([str(program_files), str(profile)]) == str(
+            profile / "UE_5.9"
+        )
+
+    def test_requested_version_is_found_in_whichever_root_has_it(self, tmp_path):
+        program_files, profile = tmp_path / "pf", tmp_path / "profile"
+        self._install(program_files, "5.8")
+        self._install(profile, "5.9")
+
+        assert find_unreal_engine_in_roots([str(program_files), str(profile)], "5.8") == str(
+            program_files / "UE_5.8"
+        )
+
+    def test_same_version_in_both_roots_uses_the_first(self, tmp_path):
+        program_files, profile = tmp_path / "pf", tmp_path / "profile"
+        self._install(program_files, "5.9")
+        self._install(profile, "5.9")
+
+        assert find_unreal_engine_in_roots([str(program_files), str(profile)]) == str(
+            program_files / "UE_5.9"
+        )
+
+    def test_folder_without_engine_is_not_an_install(self, tmp_path):
+        program_files, profile = tmp_path / "pf", tmp_path / "profile"
+        (program_files / "UE_5.9").mkdir(parents=True)
+        self._install(profile, "5.8")
+
+        assert find_unreal_engine_in_roots([str(program_files), str(profile)]) == str(
+            profile / "UE_5.8"
+        )
+
+    def test_no_existing_root_raises(self, tmp_path):
+        with pytest.raises(Exception, match="Could not find an Unreal Engine install folder"):
+            find_unreal_engine_in_roots([str(tmp_path / "a"), str(tmp_path / "b")])
+
+    def test_missing_requested_version_raises(self, tmp_path):
+        self._install(tmp_path, "5.8")
+
+        with pytest.raises(Exception, match="Could not find Unreal Engine folder"):
+            find_unreal_engine_in_roots([str(tmp_path)], "5.9")
+
+
+class TestFindEngineRoot:
+    def test_unreal_install_root_overrides_the_default_roots(self, tmp_path, monkeypatch):
+        (tmp_path / "custom" / "UE_5.9" / "Engine").mkdir(parents=True)
+        monkeypatch.setenv("UE_INSTALL_ROOT", str(tmp_path / "custom"))
+
+        assert find_engine_root() == str(tmp_path / "custom" / "UE_5.9")
+
+    def test_default_roots_include_the_user_profile(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("UE_INSTALL_ROOT", raising=False)
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (tmp_path / "Epic Games" / "UE_5.9" / "Engine").mkdir(parents=True)
+
+        with patch("scripts.build_plugin.DEFAULT_UE_INSTALL_ROOTS", ("~/Epic Games",)):
+            assert os.path.normpath(find_engine_root("5.9")) == str(
+                tmp_path / "Epic Games" / "UE_5.9"
+            )
