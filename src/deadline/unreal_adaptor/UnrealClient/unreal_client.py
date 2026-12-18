@@ -61,13 +61,20 @@ else:
 for p in sys.path:
     print(f"sys.path has element {p}")
 
-from deadline.unreal_logger import get_logger  # noqa: E402
+from deadline.unreal_adaptor.UnrealClient.failure_marker import report_failure  # noqa: E402
 
-from openjd.adaptor_runtime_client.win_client_interface import WinClientInterface  # noqa: E402
-from deadline.unreal_adaptor.UnrealClient.step_handlers.base_step_handler import (  # noqa: E402
-    BaseStepHandler,
-)
-from deadline.unreal_adaptor.UnrealClient.step_handlers import get_step_handler_class  # noqa: E402
+try:
+    from deadline.unreal_logger import get_logger
+
+    from openjd.adaptor_runtime_client.action import Action
+    from openjd.adaptor_runtime_client.win_client_interface import WinClientInterface
+    from deadline.unreal_adaptor.UnrealClient.step_handlers.base_step_handler import (
+        BaseStepHandler,
+    )
+    from deadline.unreal_adaptor.UnrealClient.step_handlers import get_step_handler_class
+except Exception as e:
+    report_failure(e)
+    raise
 
 logger = get_logger()
 
@@ -130,6 +137,17 @@ class UnrealClient(WinClientInterface):
             unreal.unregister_slate_post_tick_callback(client_handler)
 
         unreal.SystemLibrary.quit_editor()
+
+    def _perform_action(self, a: Action) -> None:
+        """
+        Perform an action, reporting any exception that escapes it to the adaptor before
+        re-raising it unchanged.
+        """
+        try:
+            super()._perform_action(a)
+        except Exception as e:
+            report_failure(e)
+            raise
 
     def poll(self) -> None:
         """
@@ -194,4 +212,8 @@ def main():
 
 
 if __name__ == "__main__":  # pragma: no cover
-    main()
+    try:
+        main()
+    except Exception as e:
+        report_failure(e)
+        raise

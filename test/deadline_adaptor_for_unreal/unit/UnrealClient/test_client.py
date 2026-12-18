@@ -89,3 +89,41 @@ class TestUnrealClient:
             f"{os.environ['UNREAL_ADAPTOR_SOCKET_PATH']}"
         )
         mock_poll.assert_not_called()
+
+
+class TestUnrealClientFailureReporting:
+    @patch("deadline.unreal_adaptor.UnrealClient.unreal_client.WinClientInterface._perform_action")
+    def test_perform_action_reports_and_reraises(
+        self, mock_perform_action: Mock, capsys: pytest.CaptureFixture
+    ) -> None:
+        """An exception escaping an action is reported to the adaptor, then re-raised as is."""
+        from deadline.unreal_adaptor.UnrealClient.failure_marker import FAILURE_MARKER
+
+        # GIVEN
+        error = ValueError("customer secret")
+        mock_perform_action.side_effect = error
+        client = UnrealClient(socket_path=str(999))
+
+        # WHEN
+        with pytest.raises(ValueError) as exc_info:
+            client._perform_action(Mock())
+
+        # THEN
+        assert exc_info.value is error
+        out = capsys.readouterr().out
+        assert f"{FAILURE_MARKER} " in out
+        assert '"exception_type":"ValueError"' in out
+        assert "customer secret" not in out
+
+    @patch("deadline.unreal_adaptor.UnrealClient.unreal_client.WinClientInterface._perform_action")
+    def test_perform_action_success_reports_nothing(
+        self, mock_perform_action: Mock, capsys: pytest.CaptureFixture
+    ) -> None:
+        from deadline.unreal_adaptor.UnrealClient.failure_marker import FAILURE_MARKER
+
+        client = UnrealClient(socket_path=str(999))
+
+        client._perform_action(Mock())
+
+        mock_perform_action.assert_called_once()
+        assert FAILURE_MARKER not in capsys.readouterr().out

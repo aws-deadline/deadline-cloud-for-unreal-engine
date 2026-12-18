@@ -201,6 +201,8 @@ class TestUnrealAdaptor_on_start:
         assert isinstance(call_kwargs.kwargs["exc"], RuntimeError)
         assert call_kwargs.kwargs["exception_scope"] == "on_start"
         assert call_kwargs.kwargs["extra_details"]["error_operation"] == "on_start"
+        assert call_kwargs.kwargs["extra_details"]["failure_origin"] == "adaptor"
+        assert call_kwargs.kwargs["extra_details"]["failure_reason"] == "adaptor_exception"
         mock_tc.record_error.assert_not_called()
 
     @patch(
@@ -296,6 +298,11 @@ class TestUnrealAdaptor_on_start:
             "failed to start."
         )
         assert str(exc_info.value) == error_msg
+        extra_details = mock_telemetry_client.return_value.record_error_with_trace.call_args.kwargs[
+            "extra_details"
+        ]
+        assert extra_details["failure_origin"] == "environment"
+        assert extra_details["failure_reason"] == "start_timeout"
 
     @patch.object(UnrealAdaptor, "_unreal_is_running", False)
     @patch(
@@ -329,6 +336,11 @@ class TestUnrealAdaptor_on_start:
             "Unreal encountered an error and was not able to complete initialization actions."
         )
         assert str(exc_info.value) == error_msg
+        extra_details = mock_telemetry_client.return_value.record_error_with_trace.call_args.kwargs[
+            "extra_details"
+        ]
+        assert extra_details["failure_origin"] == "dcc"
+        assert extra_details["failure_reason"] == "exited_during_start"
 
     @patch.object(UnrealAdaptor, "_unreal_is_running", False)
     @patch(
@@ -902,9 +914,13 @@ class TestUnrealAdaptor_on_run:
         # in place, so an after-the-fact assertion would pass even if the exception
         # were recorded before being raised.
         frames_at_record_time: list = []
-        mock_telemetry_client.return_value.record_error_with_trace.side_effect = (
-            lambda exc, **kw: frames_at_record_time.extend(traceback.extract_tb(exc.__traceback__))
-        )
+        recorded_details: dict = {}
+
+        def record(exc, **kw):
+            frames_at_record_time.extend(traceback.extract_tb(exc.__traceback__))
+            recorded_details.update(kw["extra_details"])
+
+        mock_telemetry_client.return_value.record_error_with_trace.side_effect = record
 
         # WHEN
         with pytest.raises(RuntimeError) as exc_info:
@@ -920,6 +936,9 @@ class TestUnrealAdaptor_on_run:
         # The exit-code exception is constructed inline, so it must be raised and
         # caught before recording for the trace to name the originating frame.
         assert any(frame.name == "on_run" for frame in frames_at_record_time)
+        assert recorded_details["exit_code"] == 1
+        assert recorded_details["failure_origin"] == "dcc"
+        assert recorded_details["failure_reason"] == "exit_nonzero"
 
     @patch("time.sleep")
     @patch(
