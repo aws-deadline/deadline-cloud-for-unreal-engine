@@ -22,6 +22,7 @@ sys.modules["unreal"] = unreal_mock
 from deadline.unreal_submitter.unreal_open_job.unreal_open_job_dynamic_chunking import (  # noqa: E402
     DynamicChunkingHelper,
 )
+from deadline.unreal_submitter.unreal_open_job.unreal_open_job import UnrealOpenJob  # noqa: E402
 
 
 def get_templates_base_path() -> str:
@@ -169,9 +170,7 @@ class TestDynamicChunkingTemplateIntegration:
         """
         Verify dynamic chunking job template uses the current CondaPackages pin and
         CondaChannels defaults. Dynamic chunking requires an adaptor that understands
-        the dynamic_chunked_frames run_data key, available in 0.7.1 and later. The
-        pin tracks the adaptor line currently published in the channel and is
-        bumped separately once a newer line is available.
+        the dynamic_chunked_frames run_data key, available in 0.7.1 and later.
         """
         # GIVEN - the dynamic chunking job template
         job_template_path = os.path.join(
@@ -182,18 +181,45 @@ class TestDynamicChunkingTemplateIntegration:
         with open(job_template_path, "r") as f:
             job_template = yaml.safe_load(f)
 
-        # THEN - CondaPackages pin should track the published 0.7.* adaptor line
+        # THEN - CondaPackages pin should track the published 1.x adaptor line
         conda_packages_param = next(
             p for p in job_template["parameterDefinitions"] if p["name"] == "CondaPackages"
         )
-        assert "unrealengine-openjd=0.7.*" in conda_packages_param["default"]
-        assert "unrealengine-openjd=0.6.*" not in conda_packages_param["default"]
+        assert "unrealengine-openjd=1.*.*" in conda_packages_param["default"]
 
         # AND - CondaChannels should include the current deadline-cloud-v2 channel
         conda_channels_param = next(
             p for p in job_template["parameterDefinitions"] if p["name"] == "CondaChannels"
         )
         assert "deadline-cloud-v2" in conda_channels_param["default"]
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "render_job.yml",
+            os.path.join("p4", "p4_render_job.yml"),
+            os.path.join("dynamic_chunking", "dynamic_chunking_render_job.yml"),
+        ],
+    )
+    def test_job_template_adaptor_pin_survives_submission(self, templates_base_path, template):
+        """
+        Verify each bundled job template pins the 1.x adaptor line in a form the submitter
+        keeps as-is. normalize_openjd_version_param replaces a pin that isn't X.Y.Z-shaped
+        (for example "1.*") with "*.*.*", so the pin must spell out all three components.
+        """
+        # GIVEN - a bundled job template
+        with open(os.path.join(templates_base_path, template), "r") as f:
+            job_template = yaml.safe_load(f)
+        conda_packages = next(
+            p for p in job_template["parameterDefinitions"] if p["name"] == "CondaPackages"
+        )["default"]
+
+        # WHEN - the submitter normalizes the CondaPackages value at submission
+        normalized = UnrealOpenJob.normalize_openjd_version_param(conda_packages)
+
+        # THEN - the 1.x adaptor pin is unchanged
+        assert "unrealengine-openjd=1.*.*" in conda_packages
+        assert normalized == conda_packages
 
     def test_dynamic_chunking_step_template_has_chunk_int_parameter(self, templates_base_path):
         """
