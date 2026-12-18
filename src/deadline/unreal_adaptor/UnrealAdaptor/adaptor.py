@@ -24,12 +24,21 @@ from openjd.adaptor_runtime.adaptors.configuration import AdaptorConfiguration
 
 from .._version import version as adaptor_version
 from .common import DataValidation, add_module_to_pythonpath
+from .failures import (
+    CLIENT_FAILURE_RE,
+    ClientFailure,
+    FailureOrigin,
+    FailureReason,
+    UnrealExitedError,
+    UnrealNotRunningError,
+    UnrealReportedError,
+    UnrealStartTimeoutError,
+    failure_details,
+    parse_client_failure,
+    update_classification,
+)
 
 logger = logging.getLogger(__name__)
-
-
-class UnrealNotRunningError(Exception):
-    """Error that is raised when attempting to use Unreal while it is not running"""
 
 
 class UnrealSubprocessWithLogs(LoggingSubprocess): ...
@@ -56,6 +65,12 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
     _is_rendering: bool = False
 
     _exc_info: Exception | None = None
+
+    # The classification of the Unreal error lines seen so far. See update_classification.
+    _error_classification: tuple[FailureOrigin, FailureReason] | None = None
+
+    # The last exception the UnrealClient reported from inside the Unreal process.
+    _client_failure: ClientFailure | None = None
 
     _performing_cleanup = False
 
@@ -200,12 +215,13 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
         )
 
         if len(self._action_queue) > 0:  # if for some reason, all the actions are not complete
-            if is_not_timed_out():  # and timeout is not reached
-                raise RuntimeError(  # <- we catch some exception - self._has_exception is True
-                    "Unreal encountered an error and was not able to complete initialization actions."
+            if is_not_timed_out():  # and timeout is not reached, so Unreal stopped running
+                raise UnrealExitedError(
+                    "Unreal encountered an error and was not able to complete initialization actions.",
+                    reason=FailureReason.EXITED_DURING_START,
                 )
             else:
-                raise TimeoutError(  # All the actions are note complete and timeout reached
+                raise UnrealStartTimeoutError(  # All the actions are not complete and timeout reached
                     "Unreal did not complete initialization actions in "
                     f"{self._UNREAL_START_TIMEOUT_SECONDS} seconds and failed to start."
                 )
@@ -265,6 +281,8 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
 
             callbacks.append(RegexCallback(handler_class.regex_pattern_error(), self._handle_error))
 
+        callbacks.append(RegexCallback([CLIENT_FAILURE_RE], self._handle_client_failure))
+
         return callbacks
 
     def _handle_complete(self, match: re.Match) -> None:
@@ -302,7 +320,32 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
 
         :raises RuntimeError: Always raises a runtime error to halt the adaptor.
         """
-        self._exc_info = RuntimeError(f"Unreal Encountered an Error: {match.group(0)}")
+        if CLIENT_FAILURE_RE.search(match.group(0)):
+            # The UnrealClient's report of an exception, handled by _handle_client_failure.
+            return
+        self._error_classification = update_classification(
+            self._error_classification, match.group(0), self._client_failure
+        )
+        origin, reason = self._error_classification
+        self._exc_info = UnrealReportedError(
+            f"Unreal Encountered an Error: {match.group(0)}",
+            origin=origin,
+            reason=reason,
+            client_failure=self._client_failure,
+        )
+
+    def _handle_client_failure(self, match: re.Match) -> None:
+        """
+        Callback for the marker line the UnrealClient prints when an exception escapes its code.
+
+        :param match: re.Match object whose first group is the marker's JSON payload
+        :type match: re.Match
+        """
+        client_failure = parse_client_failure(match.group(1))
+        if client_failure is None:
+            logger.warning("Could not parse the exception reported by the Unreal client")
+            return
+        self._client_failure = client_failure
 
     def _handle_unreal_engine_version(self, match: re.Match) -> None:
         """
@@ -589,6 +632,7 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
                 extra_details={
                     "exit_code": exit_code,
                     "error_operation": exception_scope,
+                    **failure_details(exc),
                 },
             )
         except Exception:
@@ -700,15 +744,19 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
         self._unreal_is_rendering = True
         self._action_queue.enqueue_action(Action("run_script", run_data))
 
-        while self._unreal_is_rendering and not self._has_exception:
-            time.sleep(1)
-            # Wait for:
-            #   1. set_handler to be executed
-            #   2. run_script to be executed (launch render process in separate thread by UE API)
-            # by UnrealClient and don't spam before
-            if len(self._action_queue) == 0:
-                logger.info("Enqueue wait result")
-                self._action_queue.enqueue_action(Action("wait_result", {}))
+        try:
+            while self._unreal_is_rendering and not self._has_exception:
+                time.sleep(1)
+                # Wait for:
+                #   1. set_handler to be executed
+                #   2. run_script to be executed (launch render process in separate thread by UE API)
+                # by UnrealClient and don't spam before
+                if len(self._action_queue) == 0:
+                    logger.info("Enqueue wait result")
+                    self._action_queue.enqueue_action(Action("wait_result", {}))
+        except UnrealReportedError as e:
+            # An error line Unreal printed during the render
+            self._record_error_and_raise(exc=e, exception_scope="on_run")
 
         # The Unreal subprocess always exists at this point but can be terminated by a user script
         # or other means. For example unreal.SystemLibrary.quit_editor().
@@ -718,11 +766,11 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
             if exit_code != 0:
                 # Raise and catch here so the recorded stack trace points at this frame
                 try:
-                    raise RuntimeError(
+                    raise UnrealExitedError(
                         "Unreal exited early and did not render successfully, please check render logs. "
                         f"Exit code {exit_code}"
                     )
-                except RuntimeError as e:
+                except UnrealExitedError as e:
                     self._record_error_and_raise(
                         exc=e, exception_scope="on_run", exit_code=exit_code
                     )
