@@ -39,6 +39,25 @@ added = add_deadline_parent_to_path()
 if added:
     print("Added deadline parent directory to sys.path")
 
+from deadline.unreal_adaptor.UnrealClient.plugin_pywin32 import (  # noqa: E402
+    find_matching_pywin32,
+    prefer_plugin_pywin32,
+)
+
+# Must run before anything imports pywin32 (openjd.adaptor_runtime_client below does),
+# because a pywin32 module that is already loaded can't be swapped.
+prefer_plugin_pywin32(sys.path)
+pywin32_folder = find_matching_pywin32(sys.path)
+if pywin32_folder:
+    print(f"Using pywin32 from {pywin32_folder}")
+else:
+    print(
+        "WARNING: The pywin32 on sys.path is missing or not built for Python "
+        f"{sys.version_info[0]}.{sys.version_info[1]}, so importing win32file will fail. "
+        "Reinstall the Deadline Cloud plugin for this engine: scripts/build_plugin.py "
+        "installs its libraries with the engine's Python."
+    )
+
 for p in sys.path:
     print(f"sys.path has element {p}")
 
