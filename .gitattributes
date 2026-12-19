@@ -8,3 +8,5 @@
 *.lib filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 *.mp4 filter=lfs diff=lfs merge=lfs -text
+.git_archival.txt export-subst
+install_submitter.bat text eol=crlf
