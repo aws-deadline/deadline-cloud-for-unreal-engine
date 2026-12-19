@@ -1,3 +1,13 @@
+## 1.3.0 (2026-12-19)
+
+### BREAKING CHANGES
+* The bundled render job templates now set the default `CondaPackages` to `unrealengine-openjd=1.*.*` instead of `0.7.*`, so service-managed fleets install the current 1.x adaptor and its fixes. The 1.x adaptor does not accept the old `chunk_size`/`chunk_id` run-data keys. If your jobs still rely on them, update the jobs or pin `CondaPackages` back to `unrealengine-openjd=0.7.*`. (#461)
+
+### Bug Fixes
+* On Unreal Engine 5.9, the adaptor client inside the editor no longer fails to start with `DLL load failed while importing win32file`. When the adaptor's pywin32 doesn't match the engine's Python version, the client now loads the plugin's own pywin32 instead. (#459)
+* `build_plugin.py --install` now finds Unreal Engine 5.9's bundled Python in its new versioned folder (`Python3/<version>/Win64`). Before, it failed with "Could not find Python executable". (#455)
+* `build_plugin.py` now also finds Unreal Engine installs in the user profile (`~\Epic Games`), where newer Epic Games Launcher installers put them by default. You no longer need `UE_INSTALL_ROOT` or `--engine-root` for these installs. If a version is installed in both locations, the Program Files copy is used. (#458)
+* `build_plugin.py` now picks the latest Unreal Engine install by numeric version. Before, it could choose an older version (for example, 5.8 over 5.10) or fail to find the engine. It also now skips `UE_` folders whose names aren't version numbers. (#453)
 ## 1.2.0 (2026-12-03)
 
 ### Bug Fixes
