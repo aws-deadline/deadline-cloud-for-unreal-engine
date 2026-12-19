@@ -145,19 +145,34 @@ def get_plugin_folder(engine_root: str) -> str:
 
 def build_whl() -> str:
     """
-    Builds the python .whl file by running "hatch build", capturing the stderr lines for the .whl file path
+    Builds the python .whl file by running "hatch build", capturing the stderr lines for the .whl file path.
+
+    When hatch isn't on PATH, builds it with "pip wheel" from the Python running this script instead, such as
+    the one bundled with Unreal Engine. pip runs the same hatchling build backend in a temporary environment,
+    so nothing needs to be installed first.
 
     :return: Path to .whl file
     """
 
-    # Attempt to build with hatch, if hatch isn't found, install it with pip
-    try:
-        subprocess.run(["hatch", "--version"], check=True, stderr=subprocess.PIPE)
-    except FileNotFoundError:
+    if not shutil.which("hatch"):
+        logger.info("hatch not found, building the .whl with pip")
+        wheel_dir = tempfile.mkdtemp()
         subprocess.run(
-            ["python", "-m", "pip", "install", "hatch"], check=True, stderr=subprocess.PIPE
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-deps",
+                "--wheel-dir",
+                wheel_dir,
+                get_source_root(),
+            ],
+            check=True,
         )
-        subprocess.run(["hatch", "--version"], check=True, stderr=subprocess.PIPE)
+        (built_whl_path,) = glob.glob(os.path.join(wheel_dir, "*.whl"))
+        logger.info(f"whl_path is {built_whl_path}")
+        return built_whl_path
 
     # When invoked from inside a hatch-managed env (e.g. the integ-ci env in CI),
     # hatch refuses to build because the active env isn't a builder env. Strip the

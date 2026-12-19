@@ -6,12 +6,14 @@ import pytest
 
 from scripts.build_plugin import (
     build_and_install,
+    build_whl,
     find_engine_root,
     find_unreal_engine,
     find_unreal_engine_in_roots,
     find_unreal_python_dir,
     get_unreal_python_path,
     get_pywin32_requirement,
+    get_source_root,
     install_whl_to_plugin,
     install_whl_global,
     install_worker_dependencies,
@@ -19,6 +21,7 @@ from scripts.build_plugin import (
 )
 
 import os
+import sys
 
 FAKE_ENGINE_ROOT = "/fake/engine"
 FAKE_PYTHON_PATH = os.path.join(
@@ -118,6 +121,45 @@ class TestInstallWorkerDependencies:
         cmd = mock_run.call_args_list[0][0][0]
         assert "pywin32==310" in cmd
         assert "--only-binary=:all:" in cmd
+
+
+class TestBuildWhl:
+    # Absolute on every platform, so the hatch path's join with the source root returns it unchanged.
+    BUILT_WHL = os.path.abspath(os.path.join("dist", "package.whl"))
+    WHEEL_DIR = "/fake/wheel_dir"
+
+    @pytest.mark.parametrize(
+        "hatch_path, expected_command",
+        [
+            ("/fake/bin/hatch", ["hatch", "build"]),
+            (
+                None,
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "wheel",
+                    "--no-deps",
+                    "--wheel-dir",
+                    WHEEL_DIR,
+                    get_source_root(),
+                ],
+            ),
+        ],
+    )
+    @patch("scripts.build_plugin.glob.glob", return_value=[BUILT_WHL])
+    @patch("scripts.build_plugin.tempfile.mkdtemp", return_value=WHEEL_DIR)
+    @patch("scripts.build_plugin.subprocess.run")
+    def test_builds_with_pip_only_when_hatch_is_not_on_path(
+        self, mock_run, mock_mkdtemp, mock_glob, hatch_path, expected_command
+    ):
+        mock_run.return_value = MagicMock(returncode=0, stderr=self.BUILT_WHL)
+
+        with patch("scripts.build_plugin.shutil.which", return_value=hatch_path):
+            assert build_whl() == self.BUILT_WHL
+
+        mock_run.assert_called_once()
+        assert mock_run.call_args[0][0] == expected_command
 
 
 class TestBuildAndInstall:
