@@ -221,7 +221,7 @@ def check_visual_studio() -> bool:
     Checks that Visual Studio is installed, and offers to open the Visual Studio Installer if it's missing
     components the plugin build needs.
 
-    :return: False if Visual Studio isn't installed
+    :return: False if Visual Studio isn't installed, or the user chose not to add the missing components
     """
     installer_dir = os.path.join(
         os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
@@ -251,16 +251,19 @@ def check_visual_studio() -> bool:
     print(
         "https://dev.epicgames.com/documentation/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine"
     )
-    ready = find_latest(
-        "Microsoft.VisualStudio.Workload.NativeDesktop",
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-        "Microsoft.Net.Component.4.8.1.SDK",
-    )
-    if os.path.normcase(ready) == os.path.normcase(latest):
-        return True
+    while True:
+        ready = find_latest(
+            "Microsoft.VisualStudio.Workload.NativeDesktop",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "Microsoft.Net.Component.4.8.1.SDK",
+        )
+        if os.path.normcase(ready) == os.path.normcase(latest):
+            return True
 
-    print()
-    if ask_yes("Visual Studio is missing components the build needs. Add them now?"):
+        print()
+        if not ask_yes("Required Visual Studio components not found. Install them now?"):
+            print("The build can't run without them. Install them, then run this again.")
+            return False
         subprocess.Popen(
             [
                 os.path.join(installer_dir, "setup.exe"),
@@ -275,7 +278,6 @@ def check_visual_studio() -> bool:
         )
         print("In the Visual Studio Installer, choose Modify, then close it when it finishes.")
         input("Press Enter to continue. ")
-    return True
 
 
 def choose_engine_interactively() -> str:
@@ -309,7 +311,8 @@ def choose_engine_interactively() -> str:
         sys.exit(1)
 
     print()
-    input(f"Press Enter to install the plugin into {engine_root}. ")
+    if not ask_yes(f"Prerequisites are ready. Build and install the plugin into {engine_root}?"):
+        sys.exit("Setup cancelled.")
     print()
     return engine_root
 
