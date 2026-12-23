@@ -184,11 +184,16 @@ def choose_engine_root(engine_roots: Sequence[str]) -> str:
 
 def can_write_plugins(engine_root: str) -> bool:
     """Tests whether the plugin can be installed into the given engine without administrator rights."""
+    # Not tempfile: on Windows it retries "permission denied" thousands of times before giving up.
+    test_folder = os.path.join(
+        engine_root, "Engine", "Plugins", f"deadline_write_test_{os.getpid()}"
+    )
     try:
-        with tempfile.TemporaryFile(dir=os.path.join(engine_root, "Engine", "Plugins")):
-            return True
+        os.mkdir(test_folder)
     except OSError:
         return False
+    os.rmdir(test_folder)
+    return True
 
 
 def offer_long_paths():
@@ -613,6 +618,8 @@ def copy_plugin_interactively(staged_folder: str, engine_root: str) -> bool:
     if copy and os.path.exists(plugin_folder):
         copy = ask_yes(f"{plugin_folder} already exists. Overwrite?")
 
+    if copy:
+        print(f"Copying files to {plugin_folder}. This may take a few minutes...")
     if copy and not needs_admin:
         copy_plugin(staged_folder, plugin_folder)
         return True

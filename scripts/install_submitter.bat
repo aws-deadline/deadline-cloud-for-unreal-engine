@@ -20,7 +20,8 @@ if not defined UE_PYTHON (
     goto fail
 )
 "%UE_PYTHON%" scripts\build_plugin.py --install --interactive
-if errorlevel 1 goto fail
+rem Not "if errorlevel 1": a Python stopped with Ctrl+C exits with a negative code.
+if %ERRORLEVEL% neq 0 goto fail
 
 echo.
 echo Setup finished. To submit a test render, see:
