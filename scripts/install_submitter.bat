@@ -19,7 +19,7 @@ if not defined UE_PYTHON (
     echo No Unreal Engine installs were found. Install Unreal Engine, then run this again.
     goto fail
 )
-"%UE_PYTHON%" scripts\build_plugin.py --install --choose-engine
+"%UE_PYTHON%" scripts\build_plugin.py --install --interactive
 if errorlevel 1 goto fail
 
 echo.
