@@ -8,6 +8,8 @@ from scripts.build_plugin import (
     build_and_install,
     build_whl,
     choose_engine_root,
+    copy_plugin,
+    copy_plugin_interactively,
     find_engine_root,
     find_unreal_engine,
     find_unreal_engine_in_roots,
@@ -47,7 +49,11 @@ class TestInstallWhlToPlugin:
     def test_pip_install_uses_force_reinstall(self, mock_exists, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 
-        install_whl_to_plugin(FAKE_WHL_PATH, FAKE_ENGINE_ROOT)
+        install_whl_to_plugin(
+            FAKE_WHL_PATH,
+            FAKE_ENGINE_ROOT,
+            os.path.dirname(os.path.dirname(os.path.dirname(FAKE_PLUGIN_LIBRARIES))),
+        )
 
         mock_run.assert_called_once()
         cmd = mock_run.call_args[0][0]
@@ -152,6 +158,51 @@ class TestBuildWhl:
         ]
 
 
+class TestCopyPlugin:
+    @pytest.mark.parametrize("staged_binaries, old_file_kept", [(True, False), (False, True)])
+    def test_staged_binaries_replace_the_installed_plugin(
+        self, tmp_path, staged_binaries, old_file_kept
+    ):
+        staged = tmp_path / "dist" / "UnrealDeadlineCloudService"
+        (staged / "Content").mkdir(parents=True)
+        (staged / "Content" / "new.py").write_text("")
+        if staged_binaries:
+            (staged / "Binaries").mkdir()
+        installed = tmp_path / "Plugins" / "UnrealDeadlineCloudService"
+        installed.mkdir(parents=True)
+        (installed / "old.txt").write_text("")
+
+        copy_plugin(str(staged), str(installed))
+
+        assert (installed / "Content" / "new.py").exists()
+        assert (installed / "old.txt").exists() == old_file_kept
+
+    @pytest.mark.parametrize(
+        "writable, installed, answers, expected, copied_by",
+        [
+            (True, False, [], True, "copy_plugin"),
+            (True, True, ["n"], False, None),
+            (False, True, ["", "y"], True, "copy_plugin_elevated"),
+            (False, True, ["n"], False, None),
+        ],
+    )
+    def test_asks_only_when_admin_rights_or_an_overwrite_are_needed(
+        self, writable, installed, answers, expected, copied_by
+    ):
+        with (
+            patch("scripts.build_plugin.can_write_plugins", return_value=writable),
+            patch("scripts.build_plugin.os.path.exists", return_value=installed),
+            patch("builtins.input", side_effect=answers) as mock_input,
+            patch("scripts.build_plugin.copy_plugin") as mock_copy,
+            patch("scripts.build_plugin.copy_plugin_elevated", return_value=True) as mock_elevated,
+        ):
+            assert copy_plugin_interactively("/staged", FAKE_ENGINE_ROOT) == expected
+
+        assert mock_input.call_count == len(answers)
+        assert mock_copy.called == (copied_by == "copy_plugin")
+        assert mock_elevated.called == (copied_by == "copy_plugin_elevated")
+
+
 class TestChooseEngine:
     def test_lists_newest_first_without_duplicates(self, tmp_path):
         roots = [tmp_path / "a", tmp_path / "b"]
@@ -242,8 +293,9 @@ class TestBuildAndInstall:
 
         install_saw_build_output = []
 
-        def fake_install(engine_root, output_folder, whl_path, binaries):
+        def fake_install(engine_root, output_folder, whl_path, binaries, interactive):
             install_saw_build_output.append(os.path.isdir(os.path.join(output_folder, "Binaries")))
+            return True
 
         mock_build_plugin.side_effect = fake_build
         mock_install_plugin.side_effect = fake_install

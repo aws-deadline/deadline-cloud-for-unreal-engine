@@ -305,10 +305,6 @@ def choose_engine_interactively() -> str:
         )
     engine_root = choose_engine_root(engine_roots)
 
-    if not can_write_plugins(engine_root):
-        sys.exit(
-            f"Installing into {engine_root} needs administrator rights. Run this again as administrator."
-        )
     offer_long_paths()
     if not check_visual_studio():
         sys.exit(1)
@@ -491,15 +487,14 @@ def get_unreal_python_path(engine_root: str) -> str:
     return os.path.join(python_dir, "python.exe")
 
 
-def install_whl_to_plugin(whl_path: str, engine_root: str):
+def install_whl_to_plugin(whl_path: str, engine_root: str, plugin_folder: str):
     """
-    Installs the given .whl file to the plugin folder in the given Unreal Engine installation
+    Installs the given .whl file to the given plugin folder with the Python of the given Unreal Engine installation
 
     :param whl_path: Path to .whl file
     :param engine_root: Path to root of Unreal Engine installation
+    :param plugin_folder: Path to the plugin folder to install into
     """
-
-    plugin_folder = get_plugin_folder(engine_root)
 
     python_path = get_unreal_python_path(engine_root)
 
@@ -532,26 +527,102 @@ def install_whl_to_plugin(whl_path: str, engine_root: str):
     logger.info(f"Install result: {result.returncode}")
 
 
-def install_plugin(engine_root: str, output_folder: str, whl_path: str, binaries: bool):
+def install_plugin(
+    engine_root: str,
+    output_folder: str,
+    whl_path: str,
+    binaries: bool,
+    interactive: bool = False,
+) -> bool:
     """
-    Installs the plugin to the given Unreal Engine installation, copying the compiled binaries and resources from the given output folder and
-    installing the whl file
+    Stages the plugin in dist/UnrealDeadlineCloudService from the compiled binaries and resources in the given output
+    folder and the installed whl file, then copies it into the given Unreal Engine installation.
 
     :param engine_root: Path to root of Unreal Engine installation
     :param output_folder: Path to folder where runuat has output the plugin binaries and resources to
     :param whl_path: Path to compiled .whl file to install
+    :param binaries: Whether the output folder holds newly built binaries
+    :param interactive: Ask before copying when that needs administrator rights or replaces an installed plugin
+    :return: False if the user chose not to copy the plugin into the engine
+    """
+
+    staged_folder = os.path.join(get_source_root(), "dist", PLUGIN_FOLDER_NAME)
+    if os.path.exists(staged_folder):
+        shutil.rmtree(staged_folder)
+    if binaries:
+        install_plugin_build_output(output_folder, staged_folder)
+    install_whl_to_plugin(whl_path, engine_root, staged_folder)
+
+    if interactive:
+        return copy_plugin_interactively(staged_folder, engine_root)
+    copy_plugin(staged_folder, get_plugin_folder(engine_root))
+    return True
+
+
+def copy_plugin(staged_folder: str, plugin_folder: str):
+    """
+    Copies the staged plugin into the engine. A staged plugin with binaries replaces the installed one; one without
+    binaries (--no-binaries) only updates its files.
+    """
+
+    if os.path.isdir(os.path.join(staged_folder, "Binaries")) and os.path.exists(plugin_folder):
+        logger.info(f"Removing existing plugin folder at {plugin_folder}")
+        shutil.rmtree(plugin_folder)
+    logger.info(f"Copying {staged_folder} to {plugin_folder}")
+    shutil.copytree(staged_folder, plugin_folder, dirs_exist_ok=True)
+    logger.info(f"Plugin installed to {plugin_folder}")
+
+
+def copy_plugin_elevated(staged_folder: str, plugin_folder: str) -> bool:
+    """
+    Runs copy_plugin in a new process with administrator rights, which Windows asks the user to approve.
+
+    :return: False if the user declined or the copy failed
+    """
+
+    arguments = subprocess.list2cmdline(
+        [os.path.abspath(__file__), "--copy-plugin", staged_folder, plugin_folder]
+    )
+
+    def quote(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+
+    # Stop makes a declined approval fail the command, rather than exit with $null's code of 0.
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"exit (Start-Process -FilePath {quote(sys.executable)} -ArgumentList {quote(arguments)} "
+        "-Verb RunAs -Wait -PassThru -WindowStyle Hidden).ExitCode"
+    )
+    return subprocess.run(["powershell.exe", "-NoProfile", "-Command", command]).returncode == 0
+
+
+def copy_plugin_interactively(staged_folder: str, engine_root: str) -> bool:
+    """
+    Copies the staged plugin into the engine after asking for administrator rights if they're needed, and for
+    permission to replace an installed plugin.
+
+    :return: False if the plugin wasn't copied
     """
 
     plugin_folder = get_plugin_folder(engine_root)
+    needs_admin = not can_write_plugins(engine_root)
+    print()
+    copy = not needs_admin or ask_yes(
+        f"Administrator permissions required to copy plugin files to {plugin_folder}. Copy files now?"
+    )
+    if copy and os.path.exists(plugin_folder):
+        copy = ask_yes(f"{plugin_folder} already exists. Overwrite?")
 
-    if binaries and os.path.exists(plugin_folder):
-        logger.info(f"Removing existing plugin folder at {plugin_folder}")
-        shutil.rmtree(plugin_folder)
-
-    if binaries:
-        install_plugin_build_output(output_folder, plugin_folder)
-    install_whl_to_plugin(whl_path, engine_root)
-    logger.info(f"Plugin installed to {plugin_folder}")
+    if copy and not needs_admin:
+        copy_plugin(staged_folder, plugin_folder)
+        return True
+    if copy and copy_plugin_elevated(staged_folder, plugin_folder):
+        logger.info(f"Plugin installed to {plugin_folder}")
+        return True
+    if copy:
+        print("Copying the plugin files didn't finish.")
+    print(f"To finish installing, copy {staged_folder} to {plugin_folder}.")
+    return False
 
 
 def install_whl_global(whl_path: str):
@@ -875,6 +946,7 @@ def build_and_install(
     binaries: bool = True,
     test: bool = False,
     version: str = "",
+    interactive: bool = False,
 ):
     """
     Build the plugin and optionally install it to the given Unreal Engine installation
@@ -887,6 +959,8 @@ def build_and_install(
     :param binaries: Should binaries be included in the installation
     :param test: Should test content be included in the plugin installation
     :param version: Specific version to use if found
+    :param interactive: Ask before copying the plugin into the engine when that needs administrator rights or
+        replaces an installed plugin
     """
 
     logger.info("Beginning build...")
@@ -915,8 +989,10 @@ def build_and_install(
 
         whl_path = build_whl()
 
-        if install:
-            install_plugin(engine_root, output_folder, whl_path, binaries)
+        if install and not install_plugin(
+            engine_root, output_folder, whl_path, binaries, interactive=interactive
+        ):
+            sys.exit(1)
     finally:
         if temp_root and install:
             shutil.rmtree(temp_root, ignore_errors=True)
@@ -977,14 +1053,20 @@ def main():
         help="Include test content in the destination plugin install",
     )
     parser.add_argument(
-        "--choose-engine",
+        "--interactive",
         action="store_true",
-        help="List the Unreal Engine installs found, ask which one to use, and check that it's ready for the build.  Waits for input, so it's for interactive use.  Generally should be paired with --install.",
+        help="List the Unreal Engine installs found, ask which one to use, and check that it's ready for the build.  Asks before copying the plugin into the engine when that needs administrator rights or replaces an installed plugin.  Waits for input, so it's for interactive use.  Generally should be paired with --install.",
     )
+    # Used by copy_plugin_elevated to run only the copy with administrator rights.
+    parser.add_argument("--copy-plugin", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    if args.copy_plugin:
+        copy_plugin(*args.copy_plugin)
+        return
+
     build_and_install(
-        engine_root=choose_engine_interactively() if args.choose_engine else args.engine_root,
+        engine_root=choose_engine_interactively() if args.interactive else args.engine_root,
         uplugin_path=args.uplugin_path,
         output_folder=args.output_folder,
         install=args.install,
@@ -992,6 +1074,7 @@ def main():
         binaries=not args.no_binaries,
         test=args.test,
         version=args.ueversion,
+        interactive=args.interactive,
     )
 
 
