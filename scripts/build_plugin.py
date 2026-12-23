@@ -236,6 +236,9 @@ def check_visual_studio() -> bool:
             command += ["-requires", *requires]
         return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
 
+    def latest_has(*components: str) -> bool:
+        return os.path.normcase(find_latest(*components)) == os.path.normcase(latest)
+
     latest = find_latest() if os.path.exists(vswhere) else ""
     if not latest:
         print()
@@ -251,31 +254,31 @@ def check_visual_studio() -> bool:
     print(
         "https://dev.epicgames.com/documentation/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine"
     )
+    build_tools = (
+        "Microsoft.VisualStudio.Workload.NativeDesktop",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+    )
+    # The user guide lists both .NET Framework SDKs as verified, so either one is enough.
+    net_sdks = ("Microsoft.Net.Component.4.6.1.SDK", "Microsoft.Net.Component.4.8.1.SDK")
     while True:
-        ready = find_latest(
-            "Microsoft.VisualStudio.Workload.NativeDesktop",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-            "Microsoft.Net.Component.4.8.1.SDK",
-        )
-        if os.path.normcase(ready) == os.path.normcase(latest):
+        if any(latest_has(*build_tools, sdk) for sdk in net_sdks):
             return True
 
         print()
         if not ask_yes("Required Visual Studio components not found. Install them now?"):
             print("The build can't run without them. Install them, then run this again.")
             return False
-        subprocess.Popen(
-            [
-                os.path.join(installer_dir, "setup.exe"),
-                "modify",
-                "--installPath",
-                latest,
-                "--add",
-                "Microsoft.VisualStudio.Workload.NativeDesktop;includeRecommended",
-                "--add",
-                "Microsoft.Net.Component.4.8.1.SDK",
-            ]
-        )
+        command = [
+            os.path.join(installer_dir, "setup.exe"),
+            "modify",
+            "--installPath",
+            latest,
+            "--add",
+            "Microsoft.VisualStudio.Workload.NativeDesktop;includeRecommended",
+        ]
+        if not any(latest_has(sdk) for sdk in net_sdks):
+            command += ["--add", "Microsoft.Net.Component.4.8.1.SDK"]
+        subprocess.Popen(command)
         print("In the Visual Studio Installer, choose Modify, then close it when it finishes.")
         input("Press Enter to continue. ")
 
@@ -368,7 +371,7 @@ def build_whl() -> str:
     :return: Path to .whl file
     """
 
-    wheel_dir = tempfile.mkdtemp()
+    wheel_dir = os.path.join(get_source_root(), "dist")
     subprocess.run(
         [
             sys.executable,
@@ -382,7 +385,8 @@ def build_whl() -> str:
         ],
         check=True,
     )
-    (whl_path,) = glob.glob(os.path.join(wheel_dir, "*.whl"))
+    # dist can still hold wheels from earlier builds.
+    whl_path = max(glob.glob(os.path.join(wheel_dir, "*.whl")), key=os.path.getmtime)
     logger.info(f"whl_path is {whl_path}")
     return whl_path
 

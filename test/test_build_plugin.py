@@ -126,14 +126,18 @@ class TestInstallWorkerDependencies:
 
 
 class TestBuildWhl:
-    BUILT_WHL = "/fake/wheel_dir/package.whl"
-    WHEEL_DIR = "/fake/wheel_dir"
-
-    @patch("scripts.build_plugin.glob.glob", return_value=[BUILT_WHL])
-    @patch("scripts.build_plugin.tempfile.mkdtemp", return_value=WHEEL_DIR)
     @patch("scripts.build_plugin.subprocess.run")
-    def test_builds_with_the_running_pythons_pip(self, mock_run, mock_mkdtemp, mock_glob):
-        assert build_whl() == self.BUILT_WHL
+    def test_builds_into_dist_and_returns_the_newest_wheel(self, mock_run):
+        dist = os.path.join(get_source_root(), "dist")
+        old_whl = os.path.join(dist, "old.whl")
+        new_whl = os.path.join(dist, "new.whl")
+        modified = {old_whl: 1.0, new_whl: 2.0}
+
+        with (
+            patch("scripts.build_plugin.glob.glob", return_value=[old_whl, new_whl]),
+            patch("scripts.build_plugin.os.path.getmtime", side_effect=modified.get),
+        ):
+            assert build_whl() == new_whl
 
         mock_run.assert_called_once()
         assert mock_run.call_args[0][0] == [
@@ -143,7 +147,7 @@ class TestBuildWhl:
             "wheel",
             "--no-deps",
             "--wheel-dir",
-            self.WHEEL_DIR,
+            dist,
             get_source_root(),
         ]
 

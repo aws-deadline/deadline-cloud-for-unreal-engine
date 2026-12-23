@@ -6,6 +6,13 @@ title Deadline Cloud submitter setup for Unreal Engine
 rem build_plugin.py runs from the repo root, and "Run as administrator" starts batch files in System32.
 cd /d "%~dp0.."
 
+rem Opening the .bat from inside a ZIP in Explorer extracts only this file.
+if not exist "scripts\build_plugin.py" (
+    echo The rest of the submitter files are missing.
+    echo If you downloaded a ZIP, extract the whole ZIP first, then run install_submitter.bat from the extracted folder.
+    goto fail
+)
+
 rem Any engine's Python can run build_plugin.py: it installs with the chosen engine's own Python.
 call :find_python
 if not defined UE_PYTHON (
