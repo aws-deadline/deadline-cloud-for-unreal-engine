@@ -7,6 +7,7 @@ import pytest
 from scripts.build_plugin import (
     build_and_install,
     build_whl,
+    choose_engine_root,
     find_engine_root,
     find_unreal_engine,
     find_unreal_engine_in_roots,
@@ -17,6 +18,7 @@ from scripts.build_plugin import (
     install_whl_to_plugin,
     install_whl_global,
     install_worker_dependencies,
+    list_unreal_engines,
     unreal_python_has_deadline_installed,
 )
 
@@ -124,42 +126,44 @@ class TestInstallWorkerDependencies:
 
 
 class TestBuildWhl:
-    # Absolute on every platform, so the hatch path's join with the source root returns it unchanged.
-    BUILT_WHL = os.path.abspath(os.path.join("dist", "package.whl"))
+    BUILT_WHL = "/fake/wheel_dir/package.whl"
     WHEEL_DIR = "/fake/wheel_dir"
 
-    @pytest.mark.parametrize(
-        "hatch_path, expected_command",
-        [
-            ("/fake/bin/hatch", ["hatch", "build"]),
-            (
-                None,
-                [
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "wheel",
-                    "--no-deps",
-                    "--wheel-dir",
-                    WHEEL_DIR,
-                    get_source_root(),
-                ],
-            ),
-        ],
-    )
     @patch("scripts.build_plugin.glob.glob", return_value=[BUILT_WHL])
     @patch("scripts.build_plugin.tempfile.mkdtemp", return_value=WHEEL_DIR)
     @patch("scripts.build_plugin.subprocess.run")
-    def test_builds_with_pip_only_when_hatch_is_not_on_path(
-        self, mock_run, mock_mkdtemp, mock_glob, hatch_path, expected_command
-    ):
-        mock_run.return_value = MagicMock(returncode=0, stderr=self.BUILT_WHL)
-
-        with patch("scripts.build_plugin.shutil.which", return_value=hatch_path):
-            assert build_whl() == self.BUILT_WHL
+    def test_builds_with_the_running_pythons_pip(self, mock_run, mock_mkdtemp, mock_glob):
+        assert build_whl() == self.BUILT_WHL
 
         mock_run.assert_called_once()
-        assert mock_run.call_args[0][0] == expected_command
+        assert mock_run.call_args[0][0] == [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--wheel-dir",
+            self.WHEEL_DIR,
+            get_source_root(),
+        ]
+
+
+class TestChooseEngine:
+    def test_lists_newest_first_without_duplicates(self, tmp_path):
+        roots = [tmp_path / "a", tmp_path / "b"]
+        for engine in (roots[0] / "UE_5.9", roots[1] / "UE_5.10"):
+            (engine / "Engine").mkdir(parents=True)
+        registered = [("5.9", str(roots[0] / "UE_5.9"))]
+
+        with patch("scripts.build_plugin._registry_installs", return_value=registered):
+            engine_roots = list_unreal_engines([str(root) for root in roots])
+
+        assert engine_roots == [str(roots[1] / "UE_5.10"), str(roots[0] / "UE_5.9")]
+
+    @pytest.mark.parametrize("answers, expected", [([""], "first"), (["3", "x", "2"], "second")])
+    def test_menu_defaults_to_the_first_and_asks_again_for_a_bad_answer(self, answers, expected):
+        with patch("builtins.input", side_effect=answers):
+            assert choose_engine_root(["first", "second"]) == expected
 
 
 class TestBuildAndInstall:
