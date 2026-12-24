@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 # The Epic Games Launcher installs to Program Files; newer installers default to the user profile.
 DEFAULT_UE_INSTALL_ROOTS = (
@@ -93,6 +93,234 @@ def find_unreal_engine(folder: str, version: Optional[str] = None) -> str:
     return engine_root
 
 
+def _find_installs(folders: Sequence[str]) -> List[Tuple[str, str]]:
+    """
+    :param folders: Existing install roots to list for UE_<version> folders
+    :return: (version, engine_root) for each numeric UE_<version> install that has an Engine folder, in folder order
+    """
+    found = []
+    for folder in folders:
+        for subfolder in os.listdir(folder):
+            candidate = subfolder.split("_", 1)[1] if subfolder.startswith("UE_") else ""
+            if not candidate or not _is_numeric_version(candidate):
+                continue
+            engine_root = os.path.join(folder, subfolder)
+            if os.path.isdir(os.path.join(engine_root, "Engine")):
+                found.append((candidate, engine_root))
+    return found
+
+
+def _registry_installs() -> List[Tuple[str, str]]:
+    """
+    :return: (version, engine_root) for each install the Epic Games Launcher registered, which can be in any folder
+    """
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    installs = []
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\EpicGames\Unreal Engine",
+                0,
+                winreg.KEY_READ | view,
+            )
+        except OSError:
+            continue
+        with key:
+            for index in range(winreg.QueryInfoKey(key)[0]):
+                version = winreg.EnumKey(key, index)
+                try:
+                    with winreg.OpenKey(key, version) as version_key:
+                        engine_root, _ = winreg.QueryValueEx(version_key, "InstalledDirectory")
+                except OSError:
+                    continue
+                if _is_numeric_version(version) and os.path.isdir(
+                    os.path.join(engine_root, "Engine")
+                ):
+                    installs.append((version, engine_root))
+    return installs
+
+
+def list_unreal_engines(folders: Sequence[str]) -> List[str]:
+    """
+    Lists the Unreal Engine installs in the given roots and the ones the Epic Games Launcher registered.
+
+    :return: Engine roots, newest version first
+    """
+    found = _find_installs([folder for folder in folders if os.path.exists(folder)])
+    found += _registry_installs()
+    engine_roots: List[str] = []
+    seen = set()
+    for _, engine_root in sorted(found, key=lambda install: _version_key(install[0]), reverse=True):
+        normalized = os.path.normcase(os.path.normpath(engine_root))
+        if normalized not in seen:
+            seen.add(normalized)
+            engine_roots.append(engine_root)
+    return engine_roots
+
+
+def ask_yes(question: str) -> bool:
+    """Asks a yes/no question where pressing Enter means yes."""
+    return input(f"{question} [Y/n] ").strip().lower()[:1] in ("", "y")
+
+
+def choose_engine_root(engine_roots: Sequence[str]) -> str:
+    """
+    Lists the given engine roots as a numbered menu and asks for one, with the first as the default.
+    """
+    print("Unreal Engine installs found:")
+    for number, engine_root in enumerate(engine_roots, 1):
+        print(f"  {number}  {engine_root}")
+    print()
+    while True:
+        answer = input("Choose an Unreal Engine [1]: ").strip() or "1"
+        if answer.isdigit() and 1 <= int(answer) <= len(engine_roots):
+            return engine_roots[int(answer) - 1]
+        print("Enter a number from the list.")
+
+
+def can_write_plugins(engine_root: str) -> bool:
+    """Tests whether the plugin can be installed into the given engine without administrator rights."""
+    # Not tempfile: on Windows it retries "permission denied" thousands of times before giving up.
+    test_folder = os.path.join(
+        engine_root, "Engine", "Plugins", f"deadline_write_test_{os.getpid()}"
+    )
+    try:
+        os.mkdir(test_folder)
+    except OSError:
+        return False
+    os.rmdir(test_folder)
+    return True
+
+
+def offer_long_paths():
+    """If Windows long paths are off, offers to turn them on."""
+    if sys.platform != "win32" or long_paths_enabled():
+        return
+    import winreg
+
+    print()
+    if not ask_yes("Windows long paths are off. Turn them on?"):
+        return
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.SetValueEx(key, "LongPathsEnabled", 0, winreg.REG_DWORD, 1)
+        print("Long paths are now on.")
+    except PermissionError:
+        print("That needs administrator rights. To turn them on manually, see:")
+        print(
+            "https://docs.aws.amazon.com/deadline-cloud/latest/userguide/epic-unreal-engine.html#unreal-engine-windows-long-paths"
+        )
+
+
+def check_visual_studio() -> bool:
+    """
+    Checks that Visual Studio is installed, and offers to open the Visual Studio Installer if it's missing
+    components the plugin build needs.
+
+    :return: False if Visual Studio isn't installed, or the user chose not to add the missing components
+    """
+    installer_dir = os.path.join(
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        "Microsoft Visual Studio",
+        "Installer",
+    )
+    vswhere = os.path.join(installer_dir, "vswhere.exe")
+
+    def find_latest(*requires: str) -> str:
+        command = [vswhere, "-latest", "-products", "*", "-property", "installationPath"]
+        if requires:
+            command += ["-requires", *requires]
+        return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+
+    def latest_has(*components: str) -> bool:
+        return os.path.normcase(find_latest(*components)) == os.path.normcase(latest)
+
+    latest = find_latest() if os.path.exists(vswhere) else ""
+    if not latest:
+        print()
+        print("Visual Studio isn't installed. Install it as described in the user guide:")
+        print(
+            "https://docs.aws.amazon.com/deadline-cloud/latest/userguide/epic-unreal-engine.html#unreal-engine-install-build-tools"
+        )
+        return False
+
+    print()
+    print(f"Using Visual Studio at {latest}")
+    print("Check that it supports your Unreal Engine version:")
+    print(
+        "https://dev.epicgames.com/documentation/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine"
+    )
+    build_tools = (
+        "Microsoft.VisualStudio.Workload.NativeDesktop",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+    )
+    # The user guide lists both .NET Framework SDKs as verified, so either one is enough.
+    net_sdks = ("Microsoft.Net.Component.4.6.1.SDK", "Microsoft.Net.Component.4.8.1.SDK")
+    while True:
+        if any(latest_has(*build_tools, sdk) for sdk in net_sdks):
+            return True
+
+        print()
+        if not ask_yes("Required Visual Studio components not found. Install them now?"):
+            print("The build can't run without them. Install them, then run this again.")
+            return False
+        command = [
+            os.path.join(installer_dir, "setup.exe"),
+            "modify",
+            "--installPath",
+            latest,
+            "--add",
+            "Microsoft.VisualStudio.Workload.NativeDesktop;includeRecommended",
+        ]
+        if not any(latest_has(sdk) for sdk in net_sdks):
+            command += ["--add", "Microsoft.Net.Component.4.8.1.SDK"]
+        subprocess.Popen(command)
+        print("In the Visual Studio Installer, choose Modify, then close it when it finishes.")
+        input("Press Enter to continue. ")
+
+
+def choose_engine_interactively() -> str:
+    """
+    Asks which Unreal Engine to install into and checks that it's ready for the plugin build.
+    Exits with a message when it isn't.
+
+    :return: Path to root of the chosen Unreal Engine installation
+    """
+    print("This sets up the AWS Deadline Cloud submitter plugin in Unreal Engine.")
+    print()
+    print("Please close the Visual Studio Installer and Unreal Engine before proceeding.")
+    input("Press Enter to continue. ")
+    print()
+
+    ue_install_root = os.environ.get("UE_INSTALL_ROOT")
+    roots = [ue_install_root] if ue_install_root else list(DEFAULT_UE_INSTALL_ROOTS)
+    engine_roots = list_unreal_engines([os.path.expanduser(root) for root in roots])
+    if not engine_roots:
+        sys.exit(
+            "No Unreal Engine installs were found. Install Unreal Engine, then run this again."
+        )
+    engine_root = choose_engine_root(engine_roots)
+
+    offer_long_paths()
+    if not check_visual_studio():
+        sys.exit(1)
+
+    print()
+    if not ask_yes(f"Prerequisites are ready. Build and install the plugin into {engine_root}?"):
+        sys.exit("Setup cancelled.")
+    print()
+    return engine_root
+
+
 def find_unreal_engine_in_roots(folders: Sequence[str], version: Optional[str] = None) -> str:
     """
     Like find_unreal_engine, but searches several install roots (the first existing root wins a tie).
@@ -109,15 +337,7 @@ def find_unreal_engine_in_roots(folders: Sequence[str], version: Optional[str] =
             + "the folder where Unreal is installed (Should contain UE_VERSION.NUM subfolders)"
         )
 
-    found = []  # (version, engine_root), in folder order
-    for folder in existing:
-        for subfolder in os.listdir(folder):
-            candidate = subfolder.split("_", 1)[1] if subfolder.startswith("UE_") else ""
-            if not candidate or not _is_numeric_version(candidate):
-                continue
-            engine_root = os.path.join(folder, subfolder)
-            if os.path.isdir(os.path.join(engine_root, "Engine")):
-                found.append((candidate, engine_root))
+    found = _find_installs(existing)
 
     if version:
         matches = [root for found_version, root in found if found_version == version]
@@ -145,43 +365,30 @@ def get_plugin_folder(engine_root: str) -> str:
 
 def build_whl() -> str:
     """
-    Builds the python .whl file by running "hatch build", capturing the stderr lines for the .whl file path
+    Builds the python .whl file with "pip wheel" from the Python running this script, such as the one
+    bundled with Unreal Engine. pip runs the hatchling build backend in a temporary environment, so hatch
+    doesn't need to be installed.
 
     :return: Path to .whl file
     """
 
-    # Attempt to build with hatch, if hatch isn't found, install it with pip
-    try:
-        subprocess.run(["hatch", "--version"], check=True, stderr=subprocess.PIPE)
-    except FileNotFoundError:
-        subprocess.run(
-            ["python", "-m", "pip", "install", "hatch"], check=True, stderr=subprocess.PIPE
-        )
-        subprocess.run(["hatch", "--version"], check=True, stderr=subprocess.PIPE)
-
-    # When invoked from inside a hatch-managed env (e.g. the integ-ci env in CI),
-    # hatch refuses to build because the active env isn't a builder env. Strip the
-    # marker so `hatch build` runs in the default builder context.
-    build_env = os.environ.copy()
-    build_env.pop("HATCH_ENV_ACTIVE", None)
-    result = subprocess.run(["hatch", "build"], stderr=subprocess.PIPE, text=True, env=build_env)
-    if result.returncode != 0:
-        logger.error(f"hatch build failed with stderr:\n{result.stderr}")
-        raise Exception(f"hatch build failed: {result.stderr}")
-    lines = result.stderr.splitlines()
-    whl_path = None
-    # Go through lines, finding the first which ends in .whl
-    for line in lines:
-        if line.endswith(".whl"):
-            whl_path = line
-            break
-
-    if not whl_path:
-        raise Exception("Failed to retrieve .whl file from hatch build")
-
-    whl_path = os.path.join(get_source_root(), whl_path)
-
-    logger.info(f"Build result: {result.returncode}, whl_path is {whl_path}")
+    wheel_dir = os.path.join(get_source_root(), "dist")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--wheel-dir",
+            wheel_dir,
+            get_source_root(),
+        ],
+        check=True,
+    )
+    # dist can still hold wheels from earlier builds.
+    whl_path = max(glob.glob(os.path.join(wheel_dir, "*.whl")), key=os.path.getmtime)
+    logger.info(f"whl_path is {whl_path}")
     return whl_path
 
 
@@ -285,15 +492,14 @@ def get_unreal_python_path(engine_root: str) -> str:
     return os.path.join(python_dir, "python.exe")
 
 
-def install_whl_to_plugin(whl_path: str, engine_root: str):
+def install_whl_to_plugin(whl_path: str, engine_root: str, plugin_folder: str):
     """
-    Installs the given .whl file to the plugin folder in the given Unreal Engine installation
+    Installs the given .whl file to the given plugin folder with the Python of the given Unreal Engine installation
 
     :param whl_path: Path to .whl file
     :param engine_root: Path to root of Unreal Engine installation
+    :param plugin_folder: Path to the plugin folder to install into
     """
-
-    plugin_folder = get_plugin_folder(engine_root)
 
     python_path = get_unreal_python_path(engine_root)
 
@@ -326,26 +532,104 @@ def install_whl_to_plugin(whl_path: str, engine_root: str):
     logger.info(f"Install result: {result.returncode}")
 
 
-def install_plugin(engine_root: str, output_folder: str, whl_path: str, binaries: bool):
+def install_plugin(
+    engine_root: str,
+    output_folder: str,
+    whl_path: str,
+    binaries: bool,
+    interactive: bool = False,
+) -> bool:
     """
-    Installs the plugin to the given Unreal Engine installation, copying the compiled binaries and resources from the given output folder and
-    installing the whl file
+    Stages the plugin in dist/UnrealDeadlineCloudService from the compiled binaries and resources in the given output
+    folder and the installed whl file, then copies it into the given Unreal Engine installation.
 
     :param engine_root: Path to root of Unreal Engine installation
     :param output_folder: Path to folder where runuat has output the plugin binaries and resources to
     :param whl_path: Path to compiled .whl file to install
+    :param binaries: Whether the output folder holds newly built binaries
+    :param interactive: Ask before copying when that needs administrator rights or replaces an installed plugin
+    :return: False if the user chose not to copy the plugin into the engine
+    """
+
+    staged_folder = os.path.join(get_source_root(), "dist", PLUGIN_FOLDER_NAME)
+    if os.path.exists(staged_folder):
+        shutil.rmtree(staged_folder)
+    if binaries:
+        install_plugin_build_output(output_folder, staged_folder)
+    install_whl_to_plugin(whl_path, engine_root, staged_folder)
+
+    if interactive:
+        return copy_plugin_interactively(staged_folder, engine_root)
+    copy_plugin(staged_folder, get_plugin_folder(engine_root))
+    return True
+
+
+def copy_plugin(staged_folder: str, plugin_folder: str):
+    """
+    Copies the staged plugin into the engine. A staged plugin with binaries replaces the installed one; one without
+    binaries (--no-binaries) only updates its files.
+    """
+
+    if os.path.isdir(os.path.join(staged_folder, "Binaries")) and os.path.exists(plugin_folder):
+        logger.info(f"Removing existing plugin folder at {plugin_folder}")
+        shutil.rmtree(plugin_folder)
+    logger.info(f"Copying {staged_folder} to {plugin_folder}")
+    shutil.copytree(staged_folder, plugin_folder, dirs_exist_ok=True)
+    logger.info(f"Plugin installed to {plugin_folder}")
+
+
+def copy_plugin_elevated(staged_folder: str, plugin_folder: str) -> bool:
+    """
+    Runs copy_plugin in a new process with administrator rights, which Windows asks the user to approve.
+
+    :return: False if the user declined or the copy failed
+    """
+
+    arguments = subprocess.list2cmdline(
+        [os.path.abspath(__file__), "--copy-plugin", staged_folder, plugin_folder]
+    )
+
+    def quote(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+
+    # Stop makes a declined approval fail the command, rather than exit with $null's code of 0.
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        f"exit (Start-Process -FilePath {quote(sys.executable)} -ArgumentList {quote(arguments)} "
+        "-Verb RunAs -Wait -PassThru -WindowStyle Hidden).ExitCode"
+    )
+    return subprocess.run(["powershell.exe", "-NoProfile", "-Command", command]).returncode == 0
+
+
+def copy_plugin_interactively(staged_folder: str, engine_root: str) -> bool:
+    """
+    Copies the staged plugin into the engine after asking for administrator rights if they're needed, and for
+    permission to replace an installed plugin.
+
+    :return: False if the plugin wasn't copied
     """
 
     plugin_folder = get_plugin_folder(engine_root)
+    needs_admin = not can_write_plugins(engine_root)
+    print()
+    copy = not needs_admin or ask_yes(
+        f"Administrator permissions required to copy plugin files to {plugin_folder}. Copy files now?"
+    )
+    if copy and os.path.exists(plugin_folder):
+        copy = ask_yes(f"{plugin_folder} already exists. Overwrite?")
 
-    if binaries and os.path.exists(plugin_folder):
-        logger.info(f"Removing existing plugin folder at {plugin_folder}")
-        shutil.rmtree(plugin_folder)
-
-    if binaries:
-        install_plugin_build_output(output_folder, plugin_folder)
-    install_whl_to_plugin(whl_path, engine_root)
-    logger.info(f"Plugin installed to {plugin_folder}")
+    if copy:
+        print(f"Copying files to {plugin_folder}. This may take a few minutes...")
+    if copy and not needs_admin:
+        copy_plugin(staged_folder, plugin_folder)
+        return True
+    if copy and copy_plugin_elevated(staged_folder, plugin_folder):
+        logger.info(f"Plugin installed to {plugin_folder}")
+        return True
+    if copy:
+        print("Copying the plugin files didn't finish.")
+    print(f"To finish installing, copy {staged_folder} to {plugin_folder}.")
+    return False
 
 
 def install_whl_global(whl_path: str):
@@ -669,6 +953,7 @@ def build_and_install(
     binaries: bool = True,
     test: bool = False,
     version: str = "",
+    interactive: bool = False,
 ):
     """
     Build the plugin and optionally install it to the given Unreal Engine installation
@@ -681,6 +966,8 @@ def build_and_install(
     :param binaries: Should binaries be included in the installation
     :param test: Should test content be included in the plugin installation
     :param version: Specific version to use if found
+    :param interactive: Ask before copying the plugin into the engine when that needs administrator rights or
+        replaces an installed plugin
     """
 
     logger.info("Beginning build...")
@@ -709,8 +996,10 @@ def build_and_install(
 
         whl_path = build_whl()
 
-        if install:
-            install_plugin(engine_root, output_folder, whl_path, binaries)
+        if install and not install_plugin(
+            engine_root, output_folder, whl_path, binaries, interactive=interactive
+        ):
+            sys.exit(1)
     finally:
         if temp_root and install:
             shutil.rmtree(temp_root, ignore_errors=True)
@@ -770,10 +1059,21 @@ def main():
         action="store_true",
         help="Include test content in the destination plugin install",
     )
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="List the Unreal Engine installs found, ask which one to use, and check that it's ready for the build.  Asks before copying the plugin into the engine when that needs administrator rights or replaces an installed plugin.  Waits for input, so it's for interactive use.  Generally should be paired with --install.",
+    )
+    # Used by copy_plugin_elevated to run only the copy with administrator rights.
+    parser.add_argument("--copy-plugin", nargs=2, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    if args.copy_plugin:
+        copy_plugin(*args.copy_plugin)
+        return
+
     build_and_install(
-        engine_root=args.engine_root,
+        engine_root=choose_engine_interactively() if args.interactive else args.engine_root,
         uplugin_path=args.uplugin_path,
         output_folder=args.output_folder,
         install=args.install,
@@ -781,6 +1081,7 @@ def main():
         binaries=not args.no_binaries,
         test=args.test,
         version=args.ueversion,
+        interactive=args.interactive,
     )
 
 
