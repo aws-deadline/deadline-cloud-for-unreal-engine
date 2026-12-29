@@ -11,7 +11,6 @@ from scripts.build_plugin import (
     find_unreal_engine_in_roots,
     find_unreal_python_dir,
     get_unreal_python_path,
-    get_pywin32_requirement,
     install_whl_to_plugin,
     install_whl_global,
     install_worker_dependencies,
@@ -83,22 +82,11 @@ class TestInstallWhlGlobal:
 
 
 class TestInstallWorkerDependencies:
-    @patch("scripts.build_plugin.Path.read_text", side_effect=OSError("not found"))
-    def test_missing_pywin32_version_has_clear_error(self, mock_read_text):
-        with pytest.raises(RuntimeError, match="Unable to read pywin32 version"):
-            get_pywin32_requirement()
-
-    @patch("scripts.build_plugin.Path.read_text", return_value="")
-    def test_empty_pywin32_version_has_clear_error(self, mock_read_text):
-        with pytest.raises(RuntimeError, match="Invalid pywin32 version"):
-            get_pywin32_requirement()
-
     @patch("scripts.build_plugin.subprocess.run")
-    @patch("scripts.build_plugin.os.path.exists", return_value=True)
-    def test_worker_agent_install_uses_eager_upgrade_strategy(self, mock_exists, mock_run):
+    def test_worker_agent_install_uses_eager_upgrade_strategy(self, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 
-        install_worker_dependencies(FAKE_ENGINE_ROOT)
+        install_worker_dependencies()
 
         # Last call should be the deadline-cloud-worker-agent install
         worker_agent_call = mock_run.call_args_list[-1]
@@ -107,17 +95,6 @@ class TestInstallWorkerDependencies:
         assert "--upgrade" in cmd
         assert "--upgrade-strategy" in cmd
         assert cmd[cmd.index("--upgrade-strategy") + 1] == "eager"
-
-    @patch("scripts.build_plugin.subprocess.run")
-    @patch("scripts.build_plugin.os.path.exists", return_value=True)
-    def test_pywin32_install_is_pinned_to_a_binary_wheel(self, mock_exists, mock_run):
-        mock_run.return_value = MagicMock(returncode=0)
-
-        install_worker_dependencies(FAKE_ENGINE_ROOT)
-
-        cmd = mock_run.call_args_list[0][0][0]
-        assert "pywin32==310" in cmd
-        assert "--only-binary=:all:" in cmd
 
 
 class TestBuildAndInstall:
@@ -169,7 +146,7 @@ class TestBuildAndInstall:
 
         mock_install_plugin.assert_called_once()
         mock_install_whl_global.assert_called_once_with(FAKE_WHL_PATH)
-        mock_install_worker_dependencies.assert_called_once_with(FAKE_ENGINE_ROOT)
+        mock_install_worker_dependencies.assert_called_once_with()
 
     @patch("scripts.build_plugin.install_plugin")
     @patch("scripts.build_plugin.build_whl", return_value=FAKE_WHL_PATH)

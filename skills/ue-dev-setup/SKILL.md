@@ -19,7 +19,7 @@ Use this skill when:
 
 ## Core Concepts
 
-**Platform:** Windows only. UE 5.4–5.8, Python 3.9+.
+**Platform:** Windows only. UE 5.4–5.8, Python 3.10+.
 
 **Build system:** Hatch (Python), Unreal Build Tool (C++)
 
@@ -39,7 +39,7 @@ Summary of steps:
 1. Verify Windows OS (abort if not Windows)
 2. Check GPU and NVIDIA drivers
 3. Enable Windows Long Paths
-4. Verify Python 3.9+ (attempt install via winget if missing)
+4. Verify Python 3.10+ (attempt install via winget if missing)
 5. Verify Visual Studio with C++ tools
 6. Verify Deadline Cloud Monitor / CLI
 7. Detect Unreal Engine installation

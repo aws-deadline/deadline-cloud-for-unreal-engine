@@ -9,12 +9,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-SUPPORTED_PYTHON_VERSIONS = ["3.9", "3.10", "3.11"]
+SUPPORTED_PYTHON_VERSIONS = ["3.10", "3.11"]
 SUPPORTED_PLATFORMS = ["win_amd64"]
 # Packages with compiled extension modules, fetched once per supported Python version so the
 # bundle carries a loadable artifact for each interpreter.
 #
-# awscrt is here because its wheels are not uniformly abi3: Python 3.9 and 3.10 get a
+# awscrt is here because its wheels are not uniformly abi3: Python 3.10 gets a
 # version-specific _awscrt.cp<tag>-win_amd64.pyd while 3.11+ get an abi3 (untagged)
 # _awscrt.pyd. Resolving it only in the base environment would ship whichever the build
 # host produced, so any Unreal Engine whose interpreter that single artifact does not cover
@@ -29,9 +29,7 @@ SUPPORTED_PLATFORMS = ["win_amd64"]
 # check=True and the build breaks loudly rather than shipping a bundle that cannot load there.
 #
 # p4python is knowingly absent although it also ships a compiled extension (P4API) with no
-# pure-Python fallback: its pin is marker-gated per Python version in project.dependencies,
-# which the single base-environment pin used here cannot express -- covering it needs the
-# pin resolved per target interpreter, a larger change than this list.
+# pure-Python fallback, so the bundle only carries the build for the build host's Python.
 #
 # This list overrides the packages that need one artifact per interpreter; it is not a
 # general platform fix. The base environment itself is still resolved for the build host
@@ -191,8 +189,8 @@ def _copy_native_to_base_env(base_env: Path, native_dependency_paths: list[Path]
     from 3.11 on, each installing the same untagged ``_awscrt.pyd``, so the copies differ
     and only one can ship; abi3 is forward compatible, which makes the one built for the
     lowest supported abi3 Python the only copy that loads on all of them, and taking the
-    first tree is what keeps it. (3.9 and 3.10 get version-specific awscrt wheels, which do
-    not collide.)
+    first tree is what keeps it. (3.10 gets a version-specific awscrt wheel, which does not
+    collide.)
     """
     copied: set[Path] = set()
     for native_dependency_path in native_dependency_paths:

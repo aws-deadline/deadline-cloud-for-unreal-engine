@@ -45,7 +45,7 @@ New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name
 
 If that fails (needs admin), instruct user to run as admin or follow: https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation
 
-## Step 3: Verify Python 3.9+
+## Step 3: Verify Python 3.10+
 
 **Action:** Check Python.
 
@@ -53,7 +53,7 @@ If that fails (needs admin), instruct user to run as admin or follow: https://le
 python --version
 ```
 
-**If missing or < 3.9:** Attempt install:
+**If missing or < 3.10:** Attempt install:
 ```powershell
 winget install Python.Python.3.12 --scope machine
 ```

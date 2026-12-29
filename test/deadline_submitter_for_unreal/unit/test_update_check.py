@@ -53,9 +53,8 @@ class TestFetchLatestVersion:
     @patch("update_check.urllib.request.urlopen")
     @patch("update_check._get_botocore_ca_bundle", return_value="/fake/cacert.pem")
     def test_returns_none_on_timeout(self, mock_ca, mock_urlopen, mock_ssl):
-        import socket
 
-        mock_urlopen.side_effect = socket.timeout("timed out")
+        mock_urlopen.side_effect = TimeoutError("timed out")
 
         assert _fetch_latest_version() is None
 

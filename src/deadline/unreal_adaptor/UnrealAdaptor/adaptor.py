@@ -171,12 +171,12 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
 
     def _wait_for_adaptor_server_socket(self) -> str:
         """
-        Performs a busy wait for the socket path that the adaptor server is running on, then
+        Performs a busy wait for the address that the adaptor server is running on, then
         returns it.
 
         :raises RuntimeError: If the server does not finish initializing
 
-        :return: The socket path the adaptor server is running on.
+        :return: The "host:port/id" address the adaptor server is running on.
         :rtype: str
         """
         is_not_timed_out = self.get_timer(self._SERVER_START_TIMEOUT_SECONDS)
@@ -237,8 +237,8 @@ class UnrealAdaptor(Adaptor[AdaptorConfiguration]):
     def _start_unreal_server_thread(self) -> None:
         """
         Starts the unreal adaptor server in a thread.
-        Sets the environment variable "UNREAL_ADAPTOR_SOCKET_PATH" to the socket the server is running
-        on after the server has finished starting.
+        Sets the environment variable "UNREAL_ADAPTOR_SOCKET_PATH" to the address the server is
+        running on after the server has finished starting.
         """
 
         self._server_thread = threading.Thread(

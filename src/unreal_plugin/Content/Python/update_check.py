@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import socket
 import ssl
 import urllib.request
 import urllib.error
@@ -73,7 +72,7 @@ def _fetch_latest_version() -> str | None:
             return tag.lstrip("v") if tag else None
     except urllib.error.URLError:
         return None
-    except (socket.timeout, TimeoutError):
+    except TimeoutError:
         return None
     except json.JSONDecodeError:
         return None

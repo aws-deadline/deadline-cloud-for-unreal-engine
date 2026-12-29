@@ -15,7 +15,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
 # The Epic Games Launcher installs to Program Files; newer installers default to the user profile.
@@ -35,18 +34,6 @@ stream_handler.setLevel(logging.INFO)
 stream_handler.setFormatter(formatter)
 
 logger.addHandler(stream_handler)
-
-
-def get_pywin32_requirement() -> str:
-    """Read the shared pywin32 pin when worker dependencies are installed."""
-    version_file = Path(__file__).resolve().parent / "ci" / "pywin32-version.txt"
-    try:
-        version = version_file.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise RuntimeError(f"Unable to read pywin32 version from {version_file}: {exc}") from exc
-    if not version.isdigit():
-        raise RuntimeError(f"Invalid pywin32 version in {version_file}: {version!r}")
-    return f"pywin32=={version}"
 
 
 def _version_key(version: str) -> Tuple[int, ...]:
@@ -499,23 +486,12 @@ def _warn_if_deadline_worker_service_running():
         pass
 
 
-def install_worker_dependencies(engine_root: str):
+def install_worker_dependencies():
     """
     Installs the dependencies required for the worker plugin to function
-
-    :param engine_root: Path to root of Unreal Engine installation
     """
 
     logger.info("Installing worker dependencies...")
-    python_path = get_unreal_python_path(engine_root)
-
-    worker_dependencies = [get_pywin32_requirement()]
-    for dep in worker_dependencies:
-        subprocess.run(
-            [python_path, "-m", "pip", "install", "--only-binary=:all:", dep],
-            check=True,
-        )
-
     subprocess.run(
         [
             "python",
@@ -717,7 +693,7 @@ def build_and_install(
 
     if worker:
         install_whl_global(whl_path)
-        install_worker_dependencies(engine_root)
+        install_worker_dependencies()
         _warn_if_deadline_worker_service_running()
 
     if test:

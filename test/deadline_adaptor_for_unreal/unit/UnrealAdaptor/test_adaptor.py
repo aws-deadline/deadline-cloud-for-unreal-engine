@@ -114,7 +114,7 @@ class TestUnrealAdaptor_on_start:
     ) -> None:
         """Tests that on_start completes without error"""
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         adaptor.on_start()
 
     @patch("time.sleep")
@@ -138,7 +138,7 @@ class TestUnrealAdaptor_on_start:
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
         socket_mock = PropertyMock(
-            side_effect=[None, None, None, "/tmp/9999", "/tmp/9999", "/tmp/9999"]
+            side_effect=[None, None, None, *["127.0.0.1:9999/server-id"] * 3]
         )
         type(mock_server.return_value).server_path = socket_mock
 
@@ -282,7 +282,7 @@ class TestUnrealAdaptor_on_start:
         """
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         new_timeout = 0.01
 
         with (
@@ -325,7 +325,7 @@ class TestUnrealAdaptor_on_start:
         """
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
 
         with pytest.raises(RuntimeError) as exc_info:
             # WHEN
@@ -805,7 +805,7 @@ class TestUnrealAdaptor_on_run:
         """Tests that on_run completes without error, and waits"""
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         # First side_effect value consumed by setter
         is_rendering_mock = PropertyMock(side_effect=[None, True, False])
         UnrealAdaptor._is_rendering = is_rendering_mock
@@ -842,7 +842,7 @@ class TestUnrealAdaptor_on_run:
         run_data: dict,
     ) -> None:
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         is_rendering_mock = PropertyMock(side_effect=[None, True, False])
         UnrealAdaptor._is_rendering = is_rendering_mock
         adaptor.on_start()
@@ -907,7 +907,7 @@ class TestUnrealAdaptor_on_run:
         mock_unreal_is_running.side_effect = [True, True, True, False, False]
         mock_logging_subprocess.return_value.returncode = 1
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         adaptor.on_start()
 
         # Capture the traceback at record time — `raise` mutates exc.__traceback__
@@ -960,7 +960,7 @@ class TestUnrealAdaptor_on_run:
         """Tests that on_run completes without error, and waits"""
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         # First side_effect value consumed by setter
         is_rendering_mock = PropertyMock(side_effect=[None, True, False])
         UnrealAdaptor._is_rendering = is_rendering_mock
@@ -998,7 +998,7 @@ class TestUnrealAdaptor_on_stop:
         """Tests that on_stop completes without error"""
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         is_rendering_mock = PropertyMock(return_value=False)
         UnrealAdaptor._is_rendering = is_rendering_mock
         adaptor.on_start()
@@ -1081,7 +1081,7 @@ class TestUnrealAdaptor_on_cleanup:
         """Tests that on_stop completes without error"""
         # GIVEN
         adaptor = UnrealAdaptor(init_data)
-        mock_server.return_value.server_path = "/tmp/9999"
+        mock_server.return_value.server_path = "127.0.0.1:9999/server-id"
         is_rendering_mock = PropertyMock(return_value=False)
         UnrealAdaptor._is_rendering = is_rendering_mock
 
