@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 from typing import List, Optional, Sequence, Tuple
 
 # The Epic Games Launcher installs to Program Files; newer installers default to the user profile.
@@ -551,23 +552,68 @@ def install_plugin(
     return True
 
 
-def copy_plugin(staged_folder: str, plugin_folder: str):
+def copy_plugin(staged_folder: str, plugin_folder: str, progress: bool = False):
     """
     Copies the staged plugin into the engine. A staged plugin with binaries replaces the installed one; one without
     binaries (--no-binaries) only updates its files.
+
+    :param progress: Print a progress bar that updates as files are copied
     """
 
     if os.path.isdir(os.path.join(staged_folder, "Binaries")) and os.path.exists(plugin_folder):
         logger.info(f"Removing existing plugin folder at {plugin_folder}")
         shutil.rmtree(plugin_folder)
     logger.info(f"Copying {staged_folder} to {plugin_folder}")
-    shutil.copytree(staged_folder, plugin_folder, dirs_exist_ok=True)
+
+    files_total = max(sum(len(files) for _, _, files in os.walk(staged_folder)), 1)
+    files_copied = 0
+
+    def copy_with_progress(source: str, destination: str) -> str:
+        nonlocal files_copied
+        shutil.copy2(source, destination)
+        files_copied += 1
+        filled = 20 * files_copied // files_total
+        print(
+            f"\r[{'#' * filled}{'-' * (20 - filled)}] {100 * files_copied // files_total}%  "
+            f"{files_copied:,} / {files_total:,} files",
+            end="",
+            flush=True,
+        )
+        return destination
+
+    shutil.copytree(
+        staged_folder,
+        plugin_folder,
+        dirs_exist_ok=True,
+        copy_function=copy_with_progress if progress else shutil.copy2,
+    )
+    if progress:
+        print()
     logger.info(f"Plugin installed to {plugin_folder}")
+
+
+def copy_plugin_in_window(staged_folder: str, plugin_folder: str):
+    """
+    Runs in the window that copy_plugin_elevated opens. Copies with a progress bar, and on failure keeps the window
+    open until the user has read the error.
+    """
+
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetConsoleTitleW("Deadline Cloud: copying plugin files")
+    try:
+        copy_plugin(staged_folder, plugin_folder, progress=True)
+    except Exception:
+        print()
+        traceback.print_exc()
+        input("Copying the plugin files failed. Press Enter to close this window. ")
+        sys.exit(1)
 
 
 def copy_plugin_elevated(staged_folder: str, plugin_folder: str) -> bool:
     """
-    Runs copy_plugin in a new process with administrator rights, which Windows asks the user to approve.
+    Runs copy_plugin_in_window in a new window with administrator rights, which Windows asks the user to approve.
 
     :return: False if the user declined or the copy failed
     """
@@ -583,7 +629,7 @@ def copy_plugin_elevated(staged_folder: str, plugin_folder: str) -> bool:
     command = (
         "$ErrorActionPreference = 'Stop'; "
         f"exit (Start-Process -FilePath {quote(sys.executable)} -ArgumentList {quote(arguments)} "
-        "-Verb RunAs -Wait -PassThru -WindowStyle Hidden).ExitCode"
+        "-Verb RunAs -Wait -PassThru).ExitCode"
     )
     return subprocess.run(["powershell.exe", "-NoProfile", "-Command", command]).returncode == 0
 
@@ -598,11 +644,12 @@ def copy_plugin_interactively(staged_folder: str, engine_root: str) -> bool:
 
     plugin_folder = get_plugin_folder(engine_root)
     needs_admin = not can_write_plugins(engine_root)
+    installed = os.path.exists(plugin_folder)
     print()
     copy = not needs_admin or ask_yes(
         f"Administrator permissions required to copy plugin files to {plugin_folder}. Copy files now?"
     )
-    if copy and os.path.exists(plugin_folder):
+    if copy and installed:
         copy = ask_yes(f"{plugin_folder} already exists. Overwrite?")
 
     if copy:
@@ -615,6 +662,9 @@ def copy_plugin_interactively(staged_folder: str, engine_root: str) -> bool:
         return True
     if copy:
         print("Copying the plugin files didn't finish.")
+        # copy_plugin removes an installed plugin before copying one with binaries.
+        if installed and os.path.isdir(os.path.join(staged_folder, "Binaries")):
+            print("The old plugin may have been removed.")
     print(f"To finish installing, copy {staged_folder} to {plugin_folder}.")
     return False
 
@@ -1045,7 +1095,7 @@ def main():
     args = parser.parse_args()
 
     if args.copy_plugin:
-        copy_plugin(*args.copy_plugin)
+        copy_plugin_in_window(*args.copy_plugin)
         return
 
     build_and_install(

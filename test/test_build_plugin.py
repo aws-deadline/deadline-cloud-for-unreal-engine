@@ -136,9 +136,11 @@ class TestBuildWhl:
 
 
 class TestCopyPlugin:
-    @pytest.mark.parametrize("staged_binaries, old_file_kept", [(True, False), (False, True)])
+    @pytest.mark.parametrize(
+        "staged_binaries, old_file_kept, progress", [(True, False, True), (False, True, False)]
+    )
     def test_staged_binaries_replace_the_installed_plugin(
-        self, tmp_path, staged_binaries, old_file_kept
+        self, tmp_path, capsys, staged_binaries, old_file_kept, progress
     ):
         staged = tmp_path / "dist" / "UnrealDeadlineCloudService"
         (staged / "Content").mkdir(parents=True)
@@ -149,10 +151,11 @@ class TestCopyPlugin:
         installed.mkdir(parents=True)
         (installed / "old.txt").write_text("")
 
-        copy_plugin(str(staged), str(installed))
+        copy_plugin(str(staged), str(installed), progress=progress)
 
         assert (installed / "Content" / "new.py").exists()
         assert (installed / "old.txt").exists() == old_file_kept
+        assert ("100%  1 / 1 files" in capsys.readouterr().out) == progress
 
     @pytest.mark.parametrize(
         "writable, installed, answers, expected, copied_by",
