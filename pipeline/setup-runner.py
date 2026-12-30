@@ -385,93 +385,6 @@ def extract_zip(zip_path, dest_dir):
     run([seven_zip, "x", str(zip_path), f"-o{dest_dir}", "-y"])
 
 
-def get_pywin32_requirement():
-    """Read the shared pywin32 pin when the Windows dependency is needed."""
-    version_file = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "pywin32-version.txt"
-    try:
-        version = version_file.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise RuntimeError(f"Unable to read pywin32 version from {version_file}: {exc}") from exc
-    if not version.isdigit():
-        raise RuntimeError(f"Invalid pywin32 version in {version_file}: {version!r}")
-    return version, f"pywin32=={version}"
-
-
-def find_ue_python(install_dir):
-    """Return UE's bundled Win64 python.exe, or None if the install has none.
-
-    UE 5.8 and earlier ship it at Engine/Binaries/ThirdParty/Python3/Win64. UE 5.9
-    and later put it under a Python version directory, such as Python3/3.13/Win64;
-    if several exist, the highest version is used.
-    """
-    python3_root = install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3"
-    unversioned = python3_root / "Win64" / "python.exe"
-    if unversioned.is_file():
-        return unversioned
-
-    versioned = []
-    if python3_root.is_dir():
-        for version_dir in python3_root.iterdir():
-            parts = version_dir.name.split(".")
-            python_exe = version_dir / "Win64" / "python.exe"
-            if all(part.isdigit() for part in parts) and python_exe.is_file():
-                versioned.append((tuple(int(part) for part in parts), python_exe))
-    if not versioned:
-        return None
-    return max(versioned)[1]
-
-
-def ensure_ue_python_dependencies(install_dir):
-    """Install Windows modules required by the adaptor inside UE's Python."""
-    pywin32_version, pywin32_requirement = get_pywin32_requirement()
-    python_exe = find_ue_python(install_dir)
-    if python_exe is None:
-        python3_root = install_dir / "Engine" / "Binaries" / "ThirdParty" / "Python3"
-        print(
-            f"ERROR: Unreal Python not found at {python3_root / 'Win64' / 'python.exe'} "
-            f"or {python3_root / '<version>' / 'Win64' / 'python.exe'}"
-        )
-        sys.exit(1)
-
-    result = subprocess.run(
-        [
-            str(python_exe),
-            "-c",
-            (
-                "import importlib.metadata; import win32file; "
-                f"assert importlib.metadata.version('pywin32') == '{pywin32_version}'"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode == 0:
-        print(f"UE Python dependency {pywin32_requirement} is already installed")
-        return
-
-    print(f"Installing {pywin32_requirement} into UE Python...")
-    run(
-        [
-            str(python_exe),
-            "-m",
-            "pip",
-            "install",
-            "--only-binary=:all:",
-            pywin32_requirement,
-        ]
-    )
-    run(
-        [
-            str(python_exe),
-            "-c",
-            (
-                "import importlib.metadata; import win32file; "
-                f"assert importlib.metadata.version('pywin32') == '{pywin32_version}'"
-            ),
-        ]
-    )
-
-
 def setup_windows(versions):
     """Install Unreal Engine and build dependencies on Windows."""
     # Install build tools first (needed for plugin compilation)
@@ -484,7 +397,6 @@ def setup_windows(versions):
 
         if install_is_current(install_dir, version, installer_info):
             print(f"UE {version} already installed at {install_dir}")
-            ensure_ue_python_dependencies(install_dir)
             continue
 
         print(f"Installing UE {version}...")
@@ -504,7 +416,6 @@ def setup_windows(versions):
             if uat_cache.exists():
                 shutil.rmtree(uat_cache, ignore_errors=True)
 
-        ensure_ue_python_dependencies(install_dir)
         print(f"UE {version} installed successfully at {install_dir}")
 
 

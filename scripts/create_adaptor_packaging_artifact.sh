@@ -72,6 +72,9 @@ if [ $SOURCE = 1 ]; then
     ADAPTOR_INSTALLABLE=$SCRIPTDIR/..
 
     if [ "$CONDA_PLATFORM" = "win-64" ]; then
+        # The deadline library needs pywin32 on Windows. Name it here because pip checks
+        # sys_platform markers against this host rather than --platform, so it skips pywin32
+        # when this script runs on Linux or macOS.
         DEPS="pyyaml jsonschema pywin32"
     else
         DEPS="pyyaml jsonschema"

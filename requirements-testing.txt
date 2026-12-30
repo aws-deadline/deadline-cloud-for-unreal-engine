@@ -1,16 +1,12 @@
 coverage[toml] == 7.*
-pytest == 9.*; python_version >= "3.10"
-pytest == 8.*; python_version < "3.10"
+pytest == 9.*
 pytest-cov == 7.*
 pytest-xdist == 3.*
-mypy == 2.*; python_version >= "3.10"
-mypy == 1.*; python_version < "3.10"
-black == 26.*; python_version >= "3.10"
-black == 25.*; python_version < "3.10"
+mypy == 2.*
+black == 26.*
 ruff == 0.17.*
 types-pyyaml == 6.*
-# Stubs for depsBundle.py's <3.11 toml fallback; mypy 1.x (the <3.10 legs) reports
-# import-untyped for it even with ignore_missing_imports.
+# Stubs for depsBundle.py's <3.11 toml fallback.
 types-toml == 0.10.*
 psutil >= 7.2.2
 # Both are used by test_deps_bundle_native_merge.py, which parses pyproject.toml.
