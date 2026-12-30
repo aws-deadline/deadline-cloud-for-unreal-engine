@@ -6,14 +6,21 @@ import pytest
 
 from scripts.build_plugin import (
     build_and_install,
+    build_whl,
+    choose_engine_interactively,
+    choose_engine_root,
+    copy_plugin,
+    copy_plugin_interactively,
     find_engine_root,
     find_unreal_engine,
     find_unreal_engine_in_roots,
     find_unreal_python_dir,
     get_unreal_python_path,
+    get_source_root,
     install_whl_to_plugin,
     install_whl_global,
     install_worker_dependencies,
+    list_unreal_engines,
     unreal_python_has_deadline_installed,
 )
 
@@ -41,7 +48,11 @@ class TestInstallWhlToPlugin:
     def test_pip_install_uses_force_reinstall(self, mock_exists, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 
-        install_whl_to_plugin(FAKE_WHL_PATH, FAKE_ENGINE_ROOT)
+        install_whl_to_plugin(
+            FAKE_WHL_PATH,
+            FAKE_ENGINE_ROOT,
+            os.path.dirname(os.path.dirname(os.path.dirname(FAKE_PLUGIN_LIBRARIES))),
+        )
 
         mock_run.assert_called_once()
         cmd = mock_run.call_args[0][0]
@@ -95,6 +106,128 @@ class TestInstallWorkerDependencies:
         assert "--upgrade" in cmd
         assert "--upgrade-strategy" in cmd
         assert cmd[cmd.index("--upgrade-strategy") + 1] == "eager"
+
+
+class TestBuildWhl:
+    @patch("scripts.build_plugin.get_unreal_python_path", return_value=FAKE_PYTHON_PATH)
+    @patch("scripts.build_plugin.subprocess.run", return_value=MagicMock(stdout="3.9\n"))
+    def test_engine_python_older_than_requires_python_fails_before_building(
+        self, mock_run, mock_python_path
+    ):
+        with pytest.raises(Exception, match="is 3.9, but the plugin needs Python 3.10 or later"):
+            build_whl(FAKE_ENGINE_ROOT)
+
+        mock_run.assert_called_once()
+
+    @patch("scripts.build_plugin.get_unreal_python_path", return_value=FAKE_PYTHON_PATH)
+    @patch("scripts.build_plugin.subprocess.run", return_value=MagicMock(stdout="3.11\n"))
+    def test_builds_into_dist_with_the_engines_python(self, mock_run, mock_python_path):
+        dist = os.path.join(get_source_root(), "dist")
+        old_whl = os.path.join(dist, "old.whl")
+        new_whl = os.path.join(dist, "new.whl")
+        modified = {old_whl: 1.0, new_whl: 2.0}
+
+        with (
+            patch("scripts.build_plugin.glob.glob", return_value=[old_whl, new_whl]),
+            patch("scripts.build_plugin.os.path.getmtime", side_effect=modified.get),
+        ):
+            assert build_whl(FAKE_ENGINE_ROOT) == new_whl
+
+        mock_python_path.assert_called_once_with(FAKE_ENGINE_ROOT)
+        assert mock_run.call_count == 2
+        assert mock_run.call_args[0][0] == [
+            FAKE_PYTHON_PATH,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--wheel-dir",
+            dist,
+            get_source_root(),
+        ]
+
+
+class TestCopyPlugin:
+    @pytest.mark.parametrize(
+        "staged_binaries, old_file_kept, progress", [(True, False, True), (False, True, False)]
+    )
+    def test_staged_binaries_replace_the_installed_plugin(
+        self, tmp_path, capsys, staged_binaries, old_file_kept, progress
+    ):
+        staged = tmp_path / "dist" / "UnrealDeadlineCloudService"
+        (staged / "Content").mkdir(parents=True)
+        (staged / "Content" / "new.py").write_text("")
+        if staged_binaries:
+            (staged / "Binaries").mkdir()
+        installed = tmp_path / "Plugins" / "UnrealDeadlineCloudService"
+        installed.mkdir(parents=True)
+        (installed / "old.txt").write_text("")
+
+        copy_plugin(str(staged), str(installed), progress=progress)
+
+        assert (installed / "Content" / "new.py").exists()
+        assert (installed / "old.txt").exists() == old_file_kept
+        assert ("100%  1 / 1 files" in capsys.readouterr().out) == progress
+
+    @pytest.mark.parametrize(
+        "writable, installed, answers, expected, copied_by",
+        [
+            (True, False, [], True, "copy_plugin"),
+            (True, True, ["n"], False, None),
+            (False, True, ["", "y"], True, "copy_plugin_elevated"),
+            (False, True, ["n"], False, None),
+        ],
+    )
+    def test_asks_only_when_admin_rights_or_an_overwrite_are_needed(
+        self, writable, installed, answers, expected, copied_by
+    ):
+        with (
+            patch("scripts.build_plugin.can_write_plugins", return_value=writable),
+            patch("scripts.build_plugin.os.path.exists", return_value=installed),
+            patch("builtins.input", side_effect=answers) as mock_input,
+            patch("scripts.build_plugin.copy_plugin") as mock_copy,
+            patch("scripts.build_plugin.copy_plugin_elevated", return_value=True) as mock_elevated,
+        ):
+            assert copy_plugin_interactively("/staged", FAKE_ENGINE_ROOT) == expected
+
+        assert mock_input.call_count == len(answers)
+        assert mock_copy.called == (copied_by == "copy_plugin")
+        assert mock_elevated.called == (copied_by == "copy_plugin_elevated")
+
+
+class TestChooseEngine:
+    def test_lists_newest_first_without_duplicates(self, tmp_path):
+        roots = [tmp_path / "a", tmp_path / "b"]
+        for engine in (roots[0] / "UE_5.9", roots[1] / "UE_5.10"):
+            (engine / "Engine").mkdir(parents=True)
+        registered = [("5.9", str(roots[0] / "UE_5.9"))]
+
+        with patch("scripts.build_plugin._registry_installs", return_value=registered):
+            engine_roots = list_unreal_engines([str(root) for root in roots])
+
+        assert engine_roots == [str(roots[1] / "UE_5.10"), str(roots[0] / "UE_5.9")]
+
+    @pytest.mark.parametrize(
+        "engine_root, version, expected",
+        [("/given/UE_5.6", None, "/given/UE_5.6"), (None, "5.5", "/found/UE_5.5")],
+    )
+    def test_engine_root_or_version_skips_the_menu(self, engine_root, version, expected):
+        with (
+            patch("builtins.input"),
+            patch("scripts.build_plugin.offer_long_paths"),
+            patch("scripts.build_plugin.check_visual_studio", return_value=True),
+            patch("scripts.build_plugin.ask_yes", return_value=True),
+            patch("scripts.build_plugin.find_engine_root", return_value="/found/UE_5.5"),
+            patch("scripts.build_plugin.choose_engine_root") as mock_menu,
+        ):
+            assert choose_engine_interactively(engine_root, version) == expected
+
+        mock_menu.assert_not_called()
+
+    @pytest.mark.parametrize("answers, expected", [([""], "first"), (["3", "x", "2"], "second")])
+    def test_menu_defaults_to_the_first_and_asks_again_for_a_bad_answer(self, answers, expected):
+        with patch("builtins.input", side_effect=answers):
+            assert choose_engine_root(["first", "second"]) == expected
 
 
 class TestBuildAndInstall:
@@ -169,8 +302,9 @@ class TestBuildAndInstall:
 
         install_saw_build_output = []
 
-        def fake_install(engine_root, output_folder, whl_path, binaries):
+        def fake_install(engine_root, output_folder, whl_path, binaries, interactive):
             install_saw_build_output.append(os.path.isdir(os.path.join(output_folder, "Binaries")))
+            return True
 
         mock_build_plugin.side_effect = fake_build
         mock_install_plugin.side_effect = fake_install
