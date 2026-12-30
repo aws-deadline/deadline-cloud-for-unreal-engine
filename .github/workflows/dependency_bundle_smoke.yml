@@ -1,0 +1,24 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+name: Dependency bundle smoke test
+
+on:
+  pull_request:
+    branches: [mainline, release, 'patch_*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    # Requires aws-deadline/.github#141.
+    uses: aws-deadline/.github/.github/workflows/reusable_dependency_bundle_smoke.yml@mainline
+    with:
+      # depsBundle.py produces a Windows bundle, including win_amd64 native wheels.
+      oses: '["windows-latest"]'
+      build-command: python depsBundle.py
+      # Keep in sync with SUPPORTED_PYTHON_VERSIONS in depsBundle.py.
+      python-versions: '["3.9", "3.10", "3.11"]'
+      bundle-path: dependency_bundle/deadline_cloud_for_unreal_engine_submitter-deps.zip
+      import-modules: '["deadline.client", "boto3", "botocore", "awscrt", "_awscrt", "yaml", "yaml._yaml", "xxhash", "P4", "P4API"]'
