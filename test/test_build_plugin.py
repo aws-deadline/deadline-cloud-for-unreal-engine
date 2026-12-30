@@ -7,6 +7,7 @@ import pytest
 from scripts.build_plugin import (
     build_and_install,
     build_whl,
+    choose_engine_interactively,
     choose_engine_root,
     copy_plugin,
     copy_plugin_interactively,
@@ -194,6 +195,23 @@ class TestChooseEngine:
             engine_roots = list_unreal_engines([str(root) for root in roots])
 
         assert engine_roots == [str(roots[1] / "UE_5.10"), str(roots[0] / "UE_5.9")]
+
+    @pytest.mark.parametrize(
+        "engine_root, version, expected",
+        [("/given/UE_5.6", None, "/given/UE_5.6"), (None, "5.5", "/found/UE_5.5")],
+    )
+    def test_engine_root_or_version_skips_the_menu(self, engine_root, version, expected):
+        with (
+            patch("builtins.input"),
+            patch("scripts.build_plugin.offer_long_paths"),
+            patch("scripts.build_plugin.check_visual_studio", return_value=True),
+            patch("scripts.build_plugin.ask_yes", return_value=True),
+            patch("scripts.build_plugin.find_engine_root", return_value="/found/UE_5.5"),
+            patch("scripts.build_plugin.choose_engine_root") as mock_menu,
+        ):
+            assert choose_engine_interactively(engine_root, version) == expected
+
+        mock_menu.assert_not_called()
 
     @pytest.mark.parametrize("answers, expected", [([""], "first"), (["3", "x", "2"], "second")])
     def test_menu_defaults_to_the_first_and_asks_again_for_a_bad_answer(self, answers, expected):

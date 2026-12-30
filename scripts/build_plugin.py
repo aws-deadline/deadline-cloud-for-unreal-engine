@@ -223,30 +223,24 @@ def check_visual_studio() -> bool:
     )
     vswhere = os.path.join(installer_dir, "vswhere.exe")
 
-    def find_latest(*requires: str) -> str:
-        command = [vswhere, "-latest", "-products", "*", "-property", "installationPath"]
+    def find_instances(*requires: str) -> List[str]:
+        """:return: Install paths of the Visual Studio instances that have all the given components, newest first"""
+        command = [vswhere, "-products", "*", "-sort", "-property", "installationPath"]
         if requires:
             command += ["-requires", *requires]
-        return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+        output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        return [path.strip() for path in output.splitlines() if path.strip()]
 
-    def latest_has(*components: str) -> bool:
-        return os.path.normcase(find_latest(*components)) == os.path.normcase(latest)
-
-    latest = find_latest() if os.path.exists(vswhere) else ""
-    if not latest:
+    instances = find_instances() if os.path.exists(vswhere) else []
+    if not instances:
         print()
         print("Visual Studio isn't installed. Install it as described in the user guide:")
         print(
             "https://docs.aws.amazon.com/deadline-cloud/latest/userguide/epic-unreal-engine.html#unreal-engine-install-build-tools"
         )
         return False
+    latest = instances[0]
 
-    print()
-    print(f"Using Visual Studio at {latest}")
-    print("Check that it supports your Unreal Engine version:")
-    print(
-        "https://dev.epicgames.com/documentation/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine"
-    )
     build_tools = (
         "Microsoft.VisualStudio.Workload.NativeDesktop",
         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
@@ -254,7 +248,17 @@ def check_visual_studio() -> bool:
     # The user guide lists both .NET Framework SDKs as verified, so either one is enough.
     net_sdks = ("Microsoft.Net.Component.4.6.1.SDK", "Microsoft.Net.Component.4.8.1.SDK")
     while True:
-        if any(latest_has(*build_tools, sdk) for sdk in net_sdks):
+        with_sdk = {os.path.normcase(path) for sdk in net_sdks for path in find_instances(sdk)}
+        ready = [
+            path for path in find_instances(*build_tools) if os.path.normcase(path) in with_sdk
+        ]
+        if ready:
+            print()
+            print(f"Using Visual Studio at {ready[0]}")
+            print("Check that it supports your Unreal Engine version:")
+            print(
+                "https://dev.epicgames.com/documentation/unreal-engine/setting-up-visual-studio-development-environment-for-cplusplus-projects-in-unreal-engine"
+            )
             return True
 
         print()
@@ -269,18 +273,22 @@ def check_visual_studio() -> bool:
             "--add",
             "Microsoft.VisualStudio.Workload.NativeDesktop;includeRecommended",
         ]
-        if not any(latest_has(sdk) for sdk in net_sdks):
+        if os.path.normcase(latest) not in with_sdk:
             command += ["--add", "Microsoft.Net.Component.4.8.1.SDK"]
         subprocess.Popen(command)
         print("In the Visual Studio Installer, choose Modify, then close it when it finishes.")
         input("Press Enter to continue. ")
 
 
-def choose_engine_interactively() -> str:
+def choose_engine_interactively(
+    engine_root: Optional[str] = None, version: Optional[str] = None
+) -> str:
     """
-    Asks which Unreal Engine to install into and checks that it's ready for the plugin build.
-    Exits with a message when it isn't.
+    Asks which Unreal Engine to install into, unless --engine-root or --ueversion already chose it, and checks that
+    it's ready for the plugin build. Exits with a message when it isn't.
 
+    :param engine_root: Engine root given with --engine-root
+    :param version: Engine version given with --ueversion
     :return: Path to root of the chosen Unreal Engine installation
     """
     print("This sets up the AWS Deadline Cloud submitter plugin in Unreal Engine.")
@@ -289,14 +297,17 @@ def choose_engine_interactively() -> str:
     input("Press Enter to continue. ")
     print()
 
-    ue_install_root = os.environ.get("UE_INSTALL_ROOT")
-    roots = [ue_install_root] if ue_install_root else list(DEFAULT_UE_INSTALL_ROOTS)
-    engine_roots = list_unreal_engines([os.path.expanduser(root) for root in roots])
-    if not engine_roots:
-        sys.exit(
-            "No Unreal Engine installs were found. Install Unreal Engine, then run this again."
-        )
-    engine_root = choose_engine_root(engine_roots)
+    if not engine_root and version:
+        engine_root = find_engine_root(version)
+    if not engine_root:
+        ue_install_root = os.environ.get("UE_INSTALL_ROOT")
+        roots = [ue_install_root] if ue_install_root else list(DEFAULT_UE_INSTALL_ROOTS)
+        engine_roots = list_unreal_engines([os.path.expanduser(root) for root in roots])
+        if not engine_roots:
+            sys.exit(
+                "No Unreal Engine installs were found. Install Unreal Engine, then run this again."
+            )
+        engine_root = choose_engine_root(engine_roots)
 
     offer_long_paths()
     if not check_visual_studio():
@@ -1088,7 +1099,7 @@ def main():
     parser.add_argument(
         "--interactive",
         action="store_true",
-        help="List the Unreal Engine installs found, ask which one to use, and check that it's ready for the build.  Asks before copying the plugin into the engine when that needs administrator rights or replaces an installed plugin.  Waits for input, so it's for interactive use.  Generally should be paired with --install.",
+        help="List the Unreal Engine installs found and ask which one to use, unless --engine-root or --ueversion chooses it, and check that it's ready for the build.  Asks before copying the plugin into the engine when that needs administrator rights or replaces an installed plugin.  Waits for input, so it's for interactive use.  Generally should be paired with --install.",
     )
     # Used by copy_plugin_elevated to run only the copy with administrator rights.
     parser.add_argument("--copy-plugin", nargs=2, help=argparse.SUPPRESS)
@@ -1099,7 +1110,11 @@ def main():
         return
 
     build_and_install(
-        engine_root=choose_engine_interactively() if args.interactive else args.engine_root,
+        engine_root=(
+            choose_engine_interactively(args.engine_root, args.ueversion)
+            if args.interactive
+            else args.engine_root
+        ),
         uplugin_path=args.uplugin_path,
         output_folder=args.output_folder,
         install=args.install,
