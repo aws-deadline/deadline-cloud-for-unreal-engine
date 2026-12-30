@@ -25,7 +25,6 @@ from scripts.build_plugin import (
 )
 
 import os
-import sys
 
 FAKE_ENGINE_ROOT = "/fake/engine"
 FAKE_PYTHON_PATH = os.path.join(
@@ -110,8 +109,19 @@ class TestInstallWorkerDependencies:
 
 
 class TestBuildWhl:
-    @patch("scripts.build_plugin.subprocess.run")
-    def test_builds_into_dist_and_returns_the_newest_wheel(self, mock_run):
+    @patch("scripts.build_plugin.get_unreal_python_path", return_value=FAKE_PYTHON_PATH)
+    @patch("scripts.build_plugin.subprocess.run", return_value=MagicMock(stdout="3.9\n"))
+    def test_engine_python_older_than_requires_python_fails_before_building(
+        self, mock_run, mock_python_path
+    ):
+        with pytest.raises(Exception, match="is 3.9, but the plugin needs Python 3.10 or later"):
+            build_whl(FAKE_ENGINE_ROOT)
+
+        mock_run.assert_called_once()
+
+    @patch("scripts.build_plugin.get_unreal_python_path", return_value=FAKE_PYTHON_PATH)
+    @patch("scripts.build_plugin.subprocess.run", return_value=MagicMock(stdout="3.11\n"))
+    def test_builds_into_dist_with_the_engines_python(self, mock_run, mock_python_path):
         dist = os.path.join(get_source_root(), "dist")
         old_whl = os.path.join(dist, "old.whl")
         new_whl = os.path.join(dist, "new.whl")
@@ -121,11 +131,12 @@ class TestBuildWhl:
             patch("scripts.build_plugin.glob.glob", return_value=[old_whl, new_whl]),
             patch("scripts.build_plugin.os.path.getmtime", side_effect=modified.get),
         ):
-            assert build_whl() == new_whl
+            assert build_whl(FAKE_ENGINE_ROOT) == new_whl
 
-        mock_run.assert_called_once()
+        mock_python_path.assert_called_once_with(FAKE_ENGINE_ROOT)
+        assert mock_run.call_count == 2
         assert mock_run.call_args[0][0] == [
-            sys.executable,
+            FAKE_PYTHON_PATH,
             "-m",
             "pip",
             "wheel",

@@ -25,6 +25,8 @@ DEFAULT_UE_INSTALL_ROOTS = (
 )
 DEFAULT_UE_INSTALL_ROOT = DEFAULT_UE_INSTALL_ROOTS[0]
 PLUGIN_FOLDER_NAME = "UnrealDeadlineCloudService"
+# requires-python in pyproject.toml.
+MIN_PYTHON_VERSION = (3, 10)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -100,7 +102,11 @@ def _find_installs(folders: Sequence[str]) -> List[Tuple[str, str]]:
 
 def _registry_installs() -> List[Tuple[str, str]]:
     """
-    :return: (version, engine_root) for each install the Epic Games Launcher registered, which can be in any folder
+    :return: (version, engine_root) for each install registered under HKLM, which can be in any folder
+
+    The per-user Epic Games Launcher (installed under %LOCALAPPDATA%\\Epic Games\\Launcher) doesn't write this key.
+    It keeps its install records in the user's profile, and its HKCU "Unreal Engine\\Builds" key can point at engine
+    folders that no longer exist. Engines it installs outside the default folders need --engine-root.
     """
     if sys.platform != "win32":
         return []
@@ -305,7 +311,8 @@ def choose_engine_interactively(
         engine_roots = list_unreal_engines([os.path.expanduser(root) for root in roots])
         if not engine_roots:
             sys.exit(
-                "No Unreal Engine installs were found. Install Unreal Engine, then run this again."
+                "No Unreal Engine installs were found. Install Unreal Engine, then run this again. "
+                "If it's installed in another folder, run this again with --engine-root <folder>."
             )
         engine_root = choose_engine_root(engine_roots)
 
@@ -362,19 +369,35 @@ def get_plugin_folder(engine_root: str) -> str:
     return os.path.join(engine_root, "Engine", "Plugins", PLUGIN_FOLDER_NAME)
 
 
-def build_whl() -> str:
+def build_whl(engine_root: str) -> str:
     """
-    Builds the python .whl file with "pip wheel" from the Python running this script, such as the one
-    bundled with Unreal Engine. pip runs the hatchling build backend in a temporary environment, so hatch
-    doesn't need to be installed.
+    Builds the python .whl file with "pip wheel" from the Python bundled with the given Unreal Engine
+    installation, which the package's Requires-Python must accept. pip runs the hatchling build backend in a
+    temporary environment, so hatch doesn't need to be installed.
 
+    :param engine_root: Path to root of Unreal Engine installation
     :return: Path to .whl file
+    :raises Exception: If the engine's Python is older than pyproject.toml's requires-python minimum
     """
+
+    python_path = get_unreal_python_path(engine_root)
+    version = subprocess.run(
+        [python_path, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if _version_key(version) < MIN_PYTHON_VERSION:
+        raise Exception(
+            f"The Python in {engine_root} is {version}, but the plugin needs Python "
+            f"{'.'.join(map(str, MIN_PYTHON_VERSION))} or later. "
+            "The submitter supports only Unreal Engine 5.4 and later."
+        )
 
     wheel_dir = os.path.join(get_source_root(), "dist")
     subprocess.run(
         [
-            sys.executable,
+            python_path,
             "-m",
             "pip",
             "wheel",
@@ -1028,10 +1051,11 @@ def build_and_install(
     plugin_input_folder = uplugin_path or get_input_uplugin_path()
 
     try:
+        # Before the RunUAT build, so an engine whose Python is too old fails in seconds.
+        whl_path = build_whl(engine_root)
+
         if binaries:
             build_plugin(runuat_path, plugin_input_folder, output_folder)
-
-        whl_path = build_whl()
 
         if install and not install_plugin(
             engine_root, output_folder, whl_path, binaries, interactive=interactive
